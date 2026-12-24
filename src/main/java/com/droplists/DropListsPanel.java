@@ -20,6 +20,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +58,7 @@ import net.runelite.http.api.item.ItemPrice;
 class DropListsPanel extends PluginPanel
 {
 	private static final int MAX_REPORTED_NAMES = 5;
+	private static final long MAX_SCAN_NANOS_PER_FRAME = TimeUnit.MILLISECONDS.toNanos(5);
 	private static final Color CHECK_COLOR = new Color(218, 165, 32);
 	private static final Icon UNCHECKED_ICON = checkboxIcon(false);
 	private static final Icon CHECKED_ICON = checkboxIcon(true);
@@ -468,36 +472,34 @@ class DropListsPanel extends PluginPanel
 		shownItems.keySet().removeAll(removed);
 
 		final String listId = selectedListId;
-		if (unknown.isEmpty())
+		dropListManager.updateItems(listId, removed, List.of());
+		if (!unknown.isEmpty())
 		{
-			dropListManager.updateItems(listId, removed, List.of());
-			return;
+			final Map<Integer, String> editedItems = shownItems;
+			lookUpItems(unknown, found -> applyFoundItems(listId, raw, editedItems, unknown, found));
 		}
-
-		clientThread.invoke(() ->
-		{
-			// Typed name -> item id, and the real names of those items
-			final Map<String, Integer> found = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-			final Map<Integer, String> foundItems = new LinkedHashMap<>();
-			for (String name : unknown)
-			{
-				Integer itemId = resolveItemId(name);
-				if (itemId != null)
-				{
-					found.put(name, itemId);
-					foundItems.put(itemId, dropListManager.getItemName(itemId));
-				}
-			}
-
-			SwingUtilities.invokeLater(() -> applyFoundItems(listId, raw, removed, unknown, found, foundItems));
-		});
 	}
 
-	private void applyFoundItems(String listId, String raw, List<Integer> removed, Set<String> unknown,
-		Map<String, Integer> found, Map<Integer, String> foundItems)
+	/**
+	 * Adds the items found for newly typed names. The lookup can take several frames, so
+	 * the user may have edited the text again, left the list or even reopened it.
+	 */
+	private void applyFoundItems(String listId, String raw, Map<Integer, String> editedItems,
+		Set<String> unknown, Map<String, Map<Integer, String>> found)
 	{
-		// The user may have moved on already, but the edit still belongs to its list
-		dropListManager.updateItems(listId, removed, foundItems.keySet());
+		boolean listOpen = listId.equals(selectedListId);
+		boolean sameEdit = listOpen && shownItems == editedItems;
+		if (sameEdit)
+		{
+			// Ignore names that were deleted again in the meantime
+			Set<String> current = parseNames(itemsArea.getText());
+			unknown.retainAll(current);
+			found.keySet().retainAll(current);
+		}
+
+		Map<Integer, String> foundItems = new LinkedHashMap<>();
+		found.values().forEach(foundItems::putAll);
+		dropListManager.updateItems(listId, List.of(), foundItems.keySet());
 
 		unknown.removeAll(found.keySet());
 		if (!unknown.isEmpty())
@@ -518,8 +520,14 @@ class DropListsPanel extends PluginPanel
 			return;
 		}
 
-		if (!listId.equals(selectedListId) || shownItems == null)
+		if (!listOpen || shownItems == null)
 		{
+			return;
+		}
+
+		if (!sameEdit)
+		{
+			foundItems.forEach(this::showItem);
 			return;
 		}
 
@@ -533,12 +541,74 @@ class DropListsPanel extends PluginPanel
 		Set<String> displayNames = new LinkedHashSet<>();
 		for (String name : splitNames(raw))
 		{
-			Integer itemId = found.get(name);
-			displayNames.add(itemId != null ? foundItems.get(itemId) : name);
+			Map<Integer, String> items = found.get(name);
+			displayNames.add(items != null ? items.values().iterator().next() : name);
 		}
 		itemsArea.setText(String.join(", ", displayNames));
-		// Look unmatched names up again on the next save, the item may be in the inventory by then
+		// Look unmatched names up again on the next save
 		syncedText = unknown.isEmpty() ? itemsArea.getText() : null;
+	}
+
+	/**
+	 * Finds the items for each name and passes them to the callback on the EDT, as typed
+	 * name -> item id -> item name. Names without a match are left out.
+	 */
+	private void lookUpItems(Set<String> names, Consumer<Map<String, Map<Integer, String>>> callback)
+	{
+		final Map<String, Map<Integer, String>> found = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		final Set<String> missing = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		missing.addAll(names);
+
+		clientThread.invoke(() ->
+		{
+			for (String name : names)
+			{
+				addFoundItem(found, name, findHeldOrTradeableItem(name));
+			}
+			missing.removeAll(found.keySet());
+
+			// Untradeable items are only listed in the game's own item definitions. There are
+			// tens of thousands of those, so spread the scan over frames to not stall the game.
+			final AtomicInteger nextId = new AtomicInteger();
+			clientThread.invoke(() ->
+			{
+				final long deadline = System.nanoTime() + MAX_SCAN_NANOS_PER_FRAME;
+				while (!missing.isEmpty() && nextId.get() < client.getItemCount())
+				{
+					if (System.nanoTime() > deadline)
+					{
+						return false;
+					}
+
+					int itemId = nextId.getAndIncrement();
+					String name = itemManager.getItemComposition(itemId).getName();
+					// Skip unnamed items, and the noted and placeholder versions of an item
+					if (name != null && !name.equals("null") && missing.contains(name)
+						&& itemManager.canonicalize(itemId) == itemId)
+					{
+						// Different items can share a name, take all of them
+						addFoundItem(found, name, itemId);
+					}
+				}
+
+				missing.removeAll(found.keySet());
+				for (String name : missing)
+				{
+					addFoundItem(found, name, findOnlyPartialMatch(name));
+				}
+
+				SwingUtilities.invokeLater(() -> callback.accept(found));
+				return true;
+			});
+		});
+	}
+
+	private void addFoundItem(Map<String, Map<Integer, String>> found, String typedName, Integer itemId)
+	{
+		if (itemId != null)
+		{
+			found.computeIfAbsent(typedName, n -> new LinkedHashMap<>()).put(itemId, dropListManager.getItemName(itemId));
+		}
 	}
 
 	private void loadItems(DropList list)
@@ -617,7 +687,7 @@ class DropListsPanel extends PluginPanel
 		return names;
 	}
 
-	private Integer resolveItemId(String query)
+	private Integer findHeldOrTradeableItem(String query)
 	{
 		ItemContainer inventory = client.getItemContainer(InventoryID.INV);
 		if (inventory != null)
@@ -638,9 +708,7 @@ class DropListsPanel extends PluginPanel
 			}
 		}
 
-		// search() returns every tradeable item whose name contains the query
-		List<ItemPrice> matches = itemManager.search(query);
-		for (ItemPrice itemPrice : matches)
+		for (ItemPrice itemPrice : itemManager.search(query))
 		{
 			if (itemPrice.getName().equalsIgnoreCase(query))
 			{
@@ -648,6 +716,13 @@ class DropListsPanel extends PluginPanel
 			}
 		}
 
+		return null;
+	}
+
+	private Integer findOnlyPartialMatch(String query)
+	{
+		// search() returns every tradeable item whose name contains the query
+		List<ItemPrice> matches = itemManager.search(query);
 		return matches.size() == 1 ? itemManager.canonicalize(matches.get(0).getId()) : null;
 	}
 
@@ -690,19 +765,22 @@ class DropListsPanel extends PluginPanel
 			}
 
 			dropListManager.updateItems(selectedListId, List.of(), List.of(itemId));
-			if (shownItems == null)
+			if (shownItems != null)
 			{
-				return;
-			}
-
-			shownItems.put(itemId, name);
-			List<String> names = splitNames(itemsArea.getText());
-			if (names.stream().noneMatch(name::equalsIgnoreCase))
-			{
-				names.add(name);
-				replaceItemsText(names);
+				showItem(itemId, name);
 			}
 		});
+	}
+
+	private void showItem(int itemId, String name)
+	{
+		shownItems.put(itemId, name);
+		List<String> names = splitNames(itemsArea.getText());
+		if (names.stream().noneMatch(name::equalsIgnoreCase))
+		{
+			names.add(name);
+			replaceItemsText(names);
+		}
 	}
 
 	private void replaceItemsText(List<String> names)

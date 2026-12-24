@@ -77,6 +77,7 @@ public class DropListsTest
 	private static final int DRAGON_DAGGER_PP = 5698;
 	// Untradeable, so the price search does not know it
 	private static final int PAYDIRT = 12011;
+	private static final int DAMAGED_ARMOUR = 697;
 
 	/** Queues work like the game does, so tests decide when the next frame runs. */
 	private static class FakeClientThread extends ClientThread
@@ -283,6 +284,73 @@ public class DropListsTest
 		back();
 		settle();
 		assertTrue(statusContains("Copper oer"));
+	}
+
+	@Test
+	public void untradeableItemsCanBeTyped() throws Exception
+	{
+		int noted = 698;
+		int sameName = 699;
+		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
+		itemNames.put(noted, "Damaged armour");
+		itemNames.put(sameName, "Damaged armour");
+		when(itemManager.canonicalize(noted)).thenReturn(DAMAGED_ARMOUR);
+		when(client.getItemCount()).thenReturn(1000);
+
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		type("Iron ore, damaged armour, null");
+		blurItems();
+		settle();
+		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR, sameName), list.getItemIds());
+		assertEquals("Iron ore, Damaged armour, null", itemsText());
+		assertTrue(statusContains("no match for: null."));
+
+		// Deleting the name removes every item it stands for
+		type("Iron ore");
+		back();
+		settle();
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void nameDeletedDuringLookupIsNotAdded() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+		type("Iron ore, Tin ore");
+		blurItems();
+		type("Iron ore");
+		blurItems();
+		settle();
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+		assertEquals("Iron ore", itemsText());
+	}
+
+	@Test
+	public void lookupFinishingAfterReopeningShowsTheItem() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE, COPPER_ORE);
+		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
+		openEditor("Junk");
+		settle();
+		type("Iron ore, Damaged armour");
+		// Hold the lookup back until the list has been reopened and loaded
+		Queue<BooleanSupplier> lookup = clientThread.queue;
+		back();
+		List<BooleanSupplier> held = new ArrayList<>(lookup);
+		lookup.clear();
+		openEditor("Junk");
+		settle();
+		assertEquals("Iron ore", itemsText());
+
+		when(client.getItemCount()).thenReturn(1000);
+		lookup.addAll(held);
+		settle();
+		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
+		assertEquals("Iron ore, Damaged armour", itemsText());
 	}
 
 	@Test
@@ -568,7 +636,7 @@ public class DropListsTest
 	/** Runs client frames and the EDT until all queued work has landed. */
 	private void settle() throws Exception
 	{
-		for (int i = 0; i < 5; i++)
+		for (int i = 0; i < 5 || (i < 1000 && !clientThread.queue.isEmpty()); i++)
 		{
 			clientThread.runFrame();
 			onEdt(() -> {});
