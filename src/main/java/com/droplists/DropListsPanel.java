@@ -13,6 +13,7 @@ import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,8 +21,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.inject.Inject;
@@ -58,13 +57,13 @@ import net.runelite.http.api.item.ItemPrice;
 class DropListsPanel extends PluginPanel
 {
 	private static final int MAX_REPORTED_NAMES = 5;
-	private static final long MAX_SCAN_NANOS_PER_FRAME = TimeUnit.MILLISECONDS.toNanos(5);
 	private static final Color CHECK_COLOR = new Color(218, 165, 32);
 	private static final Icon UNCHECKED_ICON = checkboxIcon(false);
 	private static final Icon CHECKED_ICON = checkboxIcon(true);
 
 	private final DropListManager dropListManager;
 	private final ItemManager itemManager;
+	private final ItemNames itemNames;
 	private final Client client;
 	private final ClientThread clientThread;
 
@@ -86,11 +85,13 @@ class DropListsPanel extends PluginPanel
 	private final JLabel statusLabel = new JLabel();
 
 	@Inject
-	DropListsPanel(DropListManager dropListManager, ItemManager itemManager, Client client, ClientThread clientThread)
+	DropListsPanel(DropListManager dropListManager, ItemManager itemManager, ItemNames itemNames, Client client,
+		ClientThread clientThread)
 	{
 		super(false);
 		this.dropListManager = dropListManager;
 		this.itemManager = itemManager;
+		this.itemNames = itemNames;
 		this.client = client;
 		this.clientThread = clientThread;
 
@@ -481,8 +482,8 @@ class DropListsPanel extends PluginPanel
 	}
 
 	/**
-	 * Adds the items found for newly typed names. The lookup can take several frames, so
-	 * the user may have edited the text again, left the list or even reopened it.
+	 * Adds the items found for newly typed names. The user may have edited the text
+	 * again, left the list or even reopened it since the lookup started.
 	 */
 	private void applyFoundItems(String listId, String raw, Map<Integer, String> editedItems,
 		Set<String> unknown, Map<String, Map<Integer, String>> found)
@@ -555,60 +556,38 @@ class DropListsPanel extends PluginPanel
 	 */
 	private void lookUpItems(Set<String> names, Consumer<Map<String, Map<Integer, String>>> callback)
 	{
-		final Map<String, Map<Integer, String>> found = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-		final Set<String> missing = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-		missing.addAll(names);
+		// Look these up here so that the item list is never loaded on the client thread
+		final Map<String, List<Integer>> listed = new HashMap<>();
+		names.forEach(name -> listed.put(name, itemNames.find(name)));
 
 		clientThread.invoke(() ->
 		{
-			for (String name : names)
+			final Map<String, Map<Integer, String>> found = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+			listed.forEach((name, itemIds) ->
 			{
-				addFoundItem(found, name, findHeldOrTradeableItem(name));
-			}
-			missing.removeAll(found.keySet());
-
-			// Untradeable items are only listed in the game's own item definitions. There are
-			// tens of thousands of those, so spread the scan over frames to not stall the game.
-			final AtomicInteger nextId = new AtomicInteger();
-			clientThread.invoke(() ->
-			{
-				final long deadline = System.nanoTime() + MAX_SCAN_NANOS_PER_FRAME;
-				while (!missing.isEmpty() && nextId.get() < client.getItemCount())
+				Integer itemId = findHeldOrTradeableItem(name);
+				if (itemId == null && itemIds.isEmpty())
 				{
-					if (System.nanoTime() > deadline)
-					{
-						return false;
-					}
-
-					int itemId = nextId.getAndIncrement();
-					String name = itemManager.getItemComposition(itemId).getName();
-					// Skip unnamed items, and the noted and placeholder versions of an item
-					if (name != null && !name.equals("null") && missing.contains(name)
-						&& itemManager.canonicalize(itemId) == itemId)
-					{
-						// Different items can share a name, take all of them
-						addFoundItem(found, name, itemId);
-					}
+					itemId = findOnlyPartialMatch(name);
 				}
 
-				missing.removeAll(found.keySet());
-				for (String name : missing)
+				if (itemId != null)
 				{
-					addFoundItem(found, name, findOnlyPartialMatch(name));
+					addFoundItem(found, name, itemId);
 				}
-
-				SwingUtilities.invokeLater(() -> callback.accept(found));
-				return true;
+				else
+				{
+					itemIds.forEach(id -> addFoundItem(found, name, id));
+				}
 			});
+
+			SwingUtilities.invokeLater(() -> callback.accept(found));
 		});
 	}
 
-	private void addFoundItem(Map<String, Map<Integer, String>> found, String typedName, Integer itemId)
+	private void addFoundItem(Map<String, Map<Integer, String>> found, String typedName, int itemId)
 	{
-		if (itemId != null)
-		{
-			found.computeIfAbsent(typedName, n -> new LinkedHashMap<>()).put(itemId, dropListManager.getItemName(itemId));
-		}
+		found.computeIfAbsent(typedName, n -> new LinkedHashMap<>()).put(itemId, dropListManager.getItemName(itemId));
 	}
 
 	private void loadItems(DropList list)

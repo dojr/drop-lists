@@ -289,29 +289,52 @@ public class DropListsTest
 	@Test
 	public void untradeableItemsCanBeTyped() throws Exception
 	{
-		int noted = 698;
-		int sameName = 699;
 		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
-		itemNames.put(noted, "Damaged armour");
-		itemNames.put(sameName, "Damaged armour");
-		when(itemManager.canonicalize(noted)).thenReturn(DAMAGED_ARMOUR);
-		when(client.getItemCount()).thenReturn(1000);
-
 		DropList list = createList("Junk", IRON_ORE);
 		openEditor("Junk");
 		settle();
 		type("Iron ore, damaged armour, null");
 		blurItems();
 		settle();
-		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR, sameName), list.getItemIds());
+		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
 		assertEquals("Iron ore, Damaged armour, null", itemsText());
 		assertTrue(statusContains("no match for: null."));
+	}
 
-		// Deleting the name removes every item it stands for
+	@Test
+	public void typedNameCoversEveryUntradeableItemWithThatName() throws Exception
+	{
+		List<Integer> sameName = injector.getInstance(ItemNames.class).find("graceful hood");
+		assertTrue(sameName.size() > 1);
+		sameName.forEach(id -> itemNames.put(id, "Graceful hood"));
+
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		type("Iron ore, graceful hood");
+		blurItems();
+		settle();
+		assertEquals("Iron ore, Graceful hood", itemsText());
+		assertEquals(sameName, list.getItemIds().subList(1, list.getItemIds().size()));
+
+		// Deleting the name removes all of them
 		type("Iron ore");
 		back();
 		settle();
 		assertEquals(List.of(IRON_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void bundledItemListIsUsable()
+	{
+		ItemNames names = injector.getInstance(ItemNames.class);
+		assertEquals(List.of(DAMAGED_ARMOUR), names.find("DAMAGED ARMOUR"));
+		assertEquals(List.of(PAYDIRT), names.find("Pay-dirt"));
+		// Noted coal is left out
+		assertFalse(names.find("Coal").contains(454));
+		assertFalse(names.find("Partyhat & specs").isEmpty());
+		assertTrue(names.find("null").isEmpty());
+		assertTrue(names.find("Damaged armor").isEmpty());
 	}
 
 	@Test
@@ -346,7 +369,6 @@ public class DropListsTest
 		settle();
 		assertEquals("Iron ore", itemsText());
 
-		when(client.getItemCount()).thenReturn(1000);
 		lookup.addAll(held);
 		settle();
 		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
@@ -368,20 +390,23 @@ public class DropListsTest
 	@Test
 	public void unmatchedNameIsRetriedOnceItemIsInInventory() throws Exception
 	{
+		// Newer than the bundled item list
+		int newItem = 99999;
+		itemNames.put(newItem, "Brand new item");
 		DropList list = createList("Mining", IRON_ORE);
 		openEditor("Mining");
 		settle();
-		type("Iron ore, pay-dirt");
+		type("Iron ore, brand new item");
 		blurItems();
 		settle();
 		assertEquals(List.of(IRON_ORE), list.getItemIds());
 
 		ItemContainer inventory = mock(ItemContainer.class);
-		when(inventory.getItems()).thenReturn(new Item[]{new Item(-1, 0), new Item(PAYDIRT, 1)});
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(-1, 0), new Item(newItem, 1)});
 		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
 		blurItems();
 		settle();
-		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
+		assertEquals(List.of(IRON_ORE, newItem), list.getItemIds());
 		assertFalse(statusContains("No"));
 	}
 
@@ -636,7 +661,7 @@ public class DropListsTest
 	/** Runs client frames and the EDT until all queued work has landed. */
 	private void settle() throws Exception
 	{
-		for (int i = 0; i < 5 || (i < 1000 && !clientThread.queue.isEmpty()); i++)
+		for (int i = 0; i < 5; i++)
 		{
 			clientThread.runFrame();
 			onEdt(() -> {});

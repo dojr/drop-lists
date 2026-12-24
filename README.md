@@ -21,3 +21,7 @@ RuneLite plugin for managing toggleable item lists that swap inventory left-clic
 
 
 Right click to delete or copy and share the JSON. Use import to create a list directly from the clipboard.
+
+## Updating the item list
+
+`src/main/resources/com/droplists/item_names.tsv` lets untradeable items be found by name. After a game update adds new items, regenerate it from the latest RuneLite release with `./gradlew updateItemNames` and release a new version. Until then, new untradeable items can still be added by right-clicking them in the inventory.
