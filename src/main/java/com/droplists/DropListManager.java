@@ -5,11 +5,17 @@ import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Getter;
@@ -33,8 +39,12 @@ class DropListManager
 	@Inject
 	private MenuEntrySwapService menuEntrySwapService;
 
+	// Only touched on the Swing EDT. Other threads must go through itemIdsByList.
 	@Getter
 	private final List<DropList> lists = new ArrayList<>();
+
+	// Immutable snapshot of the lists' items, read on the client thread.
+	private volatile Map<String, Set<Integer>> itemIdsByList = Collections.emptyMap();
 
 	void load()
 	{
@@ -49,7 +59,7 @@ class DropListManager
 			}
 		}
 
-		refreshSwaps();
+		publishItems();
 	}
 
 	void save()
@@ -87,13 +97,17 @@ class DropListManager
 			return null;
 		}
 
-		List<Integer> items = parsed.getItemIds() != null
-			? new ArrayList<>(parsed.getItemIds())
-			: new ArrayList<>();
+		Set<Integer> items = new LinkedHashSet<>();
+		if (parsed.getItemIds() != null)
+		{
+			items.addAll(parsed.getItemIds());
+			items.removeIf(Objects::isNull);
+		}
 
-		DropList list = new DropList(UUID.randomUUID().toString(), parsed.getName(), items, false);
+		DropList list = new DropList(UUID.randomUUID().toString(), parsed.getName(), new ArrayList<>(items), false);
 		lists.add(list);
 		save();
+		publishItems();
 		return list;
 	}
 
@@ -101,12 +115,12 @@ class DropListManager
 	{
 		lists.removeIf(list -> list.getId().equals(listId));
 		save();
-		refreshSwaps();
+		publishItems();
 	}
 
 	void renameList(String listId, String name)
 	{
-		findList(listId).ifPresent(list ->
+		findList(listId).filter(list -> !name.equals(list.getName())).ifPresent(list ->
 		{
 			list.setName(name);
 			save();
@@ -119,58 +133,66 @@ class DropListManager
 		{
 			list.setEnabled(enabled);
 			save();
-			refreshSwaps();
+			publishItems();
 		});
 	}
 
-	void setItems(String listId, List<Integer> itemIds)
+	/**
+	 * Removes and then adds items, writing the config only if the list actually changed.
+	 */
+	void updateItems(String listId, Collection<Integer> removed, Collection<Integer> added)
 	{
 		findList(listId).ifPresent(list ->
 		{
-			List<Integer> deduped = new ArrayList<>();
-			for (int itemId : itemIds)
+			Set<Integer> updated = new LinkedHashSet<>(list.getItemIds());
+			updated.removeAll(removed);
+			updated.addAll(added);
+
+			List<Integer> itemIds = new ArrayList<>(updated);
+			if (itemIds.equals(list.getItemIds()))
 			{
-				if (!deduped.contains(itemId))
-				{
-					deduped.add(itemId);
-				}
+				return;
 			}
 
-			list.setItemIds(deduped);
+			list.setItemIds(itemIds);
 			save();
-			refreshSwaps();
+			publishItems();
 		});
 	}
 
+	/** Must be called on the client thread. */
+	int canonicalize(int itemId)
+	{
+		return itemManager.canonicalize(itemId);
+	}
+
+	/** Must be called on the client thread. */
 	String getItemName(int itemId)
 	{
-		return itemManager.getItemComposition(itemManager.canonicalize(itemId)).getName();
+		String name = itemManager.getItemComposition(itemId).getName();
+		return name == null || name.equals("null") ? "Unknown item " + itemId : name;
 	}
 
-	boolean listContainsItem(String listId, int itemId)
+	/** Safe to call from any thread. */
+	boolean listContainsItem(String listId, int canonicalItemId)
 	{
-		int canonicalId = itemManager.canonicalize(itemId);
-		return findList(listId).map(list -> list.getItemIds().contains(canonicalId)).orElse(false);
+		return itemIdsByList.getOrDefault(listId, Collections.emptySet()).contains(canonicalItemId);
 	}
 
-	void removeItem(String listId, int itemId)
+	private void publishItems()
 	{
-		findList(listId).ifPresent(list ->
+		Map<String, Set<Integer>> itemsByList = new HashMap<>();
+		Set<Integer> activeItems = new HashSet<>();
+		for (DropList list : lists)
 		{
-			if (list.getItemIds().remove(Integer.valueOf(itemManager.canonicalize(itemId))))
+			itemsByList.put(list.getId(), new HashSet<>(list.getItemIds()));
+			if (list.isEnabled())
 			{
-				save();
-				refreshSwaps();
+				activeItems.addAll(list.getItemIds());
 			}
-		});
-	}
+		}
 
-	void refreshSwaps()
-	{
-		Set<Integer> activeItems = lists.stream()
-			.filter(DropList::isEnabled)
-			.flatMap(list -> list.getItemIds().stream())
-			.collect(Collectors.toCollection(HashSet::new));
+		itemIdsByList = itemsByList;
 		menuEntrySwapService.applyActiveItems(activeItems);
 	}
 
@@ -179,7 +201,7 @@ class DropListManager
 		menuEntrySwapService.clearAll();
 	}
 
-	private java.util.Optional<DropList> findList(String listId)
+	Optional<DropList> findList(String listId)
 	{
 		return lists.stream().filter(list -> list.getId().equals(listId)).findFirst();
 	}

@@ -3,6 +3,7 @@ package com.droplists;
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
 import javax.inject.Inject;
+import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.MenuAction;
@@ -11,7 +12,6 @@ import net.runelite.api.events.MenuOpened;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetUtil;
-import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
@@ -32,9 +32,6 @@ public class DropListsPlugin extends Plugin
 {
 	@Inject
 	private Client client;
-
-	@Inject
-	private ClientThread clientThread;
 
 	@Inject
 	private ClientToolbar clientToolbar;
@@ -89,7 +86,8 @@ public class DropListsPlugin extends Plugin
 	@Subscribe
 	public void onProfileChanged(ProfileChanged event)
 	{
-		clientThread.invokeLater(() ->
+		// The lists and the panel belong to the Swing EDT
+		SwingUtilities.invokeLater(() ->
 		{
 			dropListManager.load();
 			panel.reload();
@@ -135,24 +133,25 @@ public class DropListsPlugin extends Plugin
 				continue;
 			}
 
-			final int finalItemId = itemId;
+			// Lists hold un-noted ids
+			final int canonicalId = dropListManager.canonicalize(itemId);
 			String target = entry.getTarget();
 
-			if (dropListManager.listContainsItem(listId, itemId))
+			if (dropListManager.listContainsItem(listId, canonicalId))
 			{
-				client.createMenuEntry(idx)
+				client.getMenu().createMenuEntry(idx)
 					.setOption("Remove from drop list")
 					.setTarget(target)
 					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.removeItemFromInventory(finalItemId));
+					.onClick(e -> panel.removeItemFromInventory(canonicalId));
 			}
 			else
 			{
-				client.createMenuEntry(idx)
+				client.getMenu().createMenuEntry(idx)
 					.setOption("Add to drop list")
 					.setTarget(target)
 					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.addItemFromInventory(finalItemId));
+					.onClick(e -> panel.addItemFromInventory(canonicalId));
 			}
 			break;
 		}
