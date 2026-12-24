@@ -1,7 +1,6 @@
 package com.droplists;
 
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -15,7 +14,6 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetUtil;
 import net.runelite.client.eventbus.Subscribe;
-import net.runelite.client.game.ItemVariationMapping;
 import net.runelite.client.util.Text;
 
 @Slf4j
@@ -32,12 +30,9 @@ class MenuEntrySwapService
 
 	void applyActiveItems(Set<Integer> itemIds)
 	{
-		Set<Integer> mapped = new HashSet<>();
-		for (Integer itemId : itemIds)
-		{
-			mapped.add(ItemVariationMapping.map(itemId));
-		}
-		activeItemIds = Collections.unmodifiableSet(mapped);
+		// Match exact items only. ItemVariationMapping would also group potion doses,
+		// charges and poisoned weapons, putting Drop on items that were never listed.
+		activeItemIds = Collections.unmodifiableSet(itemIds);
 		log.debug("Active drop-swap items: {}", activeItemIds);
 	}
 
@@ -48,7 +43,7 @@ class MenuEntrySwapService
 
 	boolean isActive(int itemId)
 	{
-		return activeItemIds.contains(ItemVariationMapping.map(itemId));
+		return activeItemIds.contains(itemId);
 	}
 
 	@Subscribe
