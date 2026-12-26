@@ -1,0 +1,222 @@
+package com.droplists;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.GridLayout;
+import java.awt.Toolkit;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.UnsupportedFlavorException;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import javax.swing.BorderFactory;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.border.EmptyBorder;
+import lombok.extern.slf4j.Slf4j;
+import net.runelite.client.ui.ColorScheme;
+import net.runelite.client.ui.DynamicGridLayout;
+import net.runelite.client.ui.FontManager;
+import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.LinkBrowser;
+import net.runelite.client.util.SwingUtil;
+
+/**
+ * Shows all lists.
+ */
+@Slf4j
+class ListsView extends JPanel
+{
+	private static final String GITHUB_URL = "https://github.com/dojr/drop-lists";
+
+	private final DropListsPanel panel;
+	private final DropListManager dropListManager;
+
+	ListsView(DropListsPanel panel, DropListManager dropListManager)
+	{
+		super(new BorderLayout(0, 8));
+		this.panel = panel;
+		this.dropListManager = dropListManager;
+		setOpaque(false);
+
+		add(buildHeader(), BorderLayout.NORTH);
+		add(buildLists(), BorderLayout.CENTER);
+	}
+
+	private JPanel buildHeader()
+	{
+		JLabel title = new JLabel("Drop Lists");
+		title.setForeground(Color.WHITE);
+
+		BufferedImage githubIcon = ImageUtil.loadImageResource(ListsView.class, "github.png");
+		JButton githubButton = new JButton(new ImageIcon(ImageUtil.alphaOffset(githubIcon, 0.6f)));
+		githubButton.setRolloverIcon(new ImageIcon(githubIcon));
+		SwingUtil.removeButtonDecorations(githubButton);
+		githubButton.setBorder(BorderFactory.createEmptyBorder());
+		githubButton.setToolTipText("Open Drop Lists on GitHub");
+		githubButton.addActionListener(e -> LinkBrowser.browse(GITHUB_URL));
+
+		JPanel titleRow = new JPanel(new BorderLayout());
+		titleRow.setOpaque(false);
+		titleRow.add(title, BorderLayout.CENTER);
+		titleRow.add(githubButton, BorderLayout.EAST);
+
+		JButton newListButton = new JButton("New list");
+		newListButton.addActionListener(e -> panel.createList());
+
+		JButton importButton = new JButton("Import list");
+		importButton.setToolTipText("Create a list from copied clipboard data");
+		importButton.addActionListener(e -> importListFromClipboard());
+
+		JPanel buttons = new JPanel(new GridLayout(1, 2, 4, 0));
+		buttons.setOpaque(false);
+		buttons.add(newListButton);
+		buttons.add(importButton);
+
+		// BorderLayout leaves no gap while the status is hidden
+		JPanel actions = new JPanel(new BorderLayout(0, 4));
+		actions.setOpaque(false);
+		actions.add(buttons, BorderLayout.CENTER);
+		actions.add(panel.getStatusComponent(), BorderLayout.SOUTH);
+
+		JPanel header = new JPanel(new BorderLayout(0, 8));
+		header.setOpaque(false);
+		header.add(titleRow, BorderLayout.NORTH);
+		header.add(actions, BorderLayout.SOUTH);
+		return header;
+	}
+
+	private JScrollPane buildLists()
+	{
+		JPanel rows = new JPanel(new DynamicGridLayout(0, 1, 0, 4));
+		rows.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		for (DropList list : dropListManager.getLists())
+		{
+			rows.add(buildRow(list));
+		}
+
+		if (dropListManager.getLists().isEmpty())
+		{
+			rows.add(DropListsPanel.createSmallLabel("No lists yet. Create one to get started."));
+		}
+
+		JPanel north = new JPanel(new BorderLayout());
+		north.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		north.add(rows, BorderLayout.NORTH);
+
+		JScrollPane scrollPane = new JScrollPane(north);
+		scrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		return scrollPane;
+	}
+
+	private JPanel buildRow(DropList list)
+	{
+		JLabel nameLabel = DropListsPanel.createNameLabel(list.getName());
+		nameLabel.setFont(FontManager.getRunescapeBoldFont());
+
+		int itemCount = list.getItemIds().size();
+		JLabel countLabel = DropListsPanel.createSmallLabel(itemCount + (itemCount == 1 ? " item" : " items"));
+
+		JButton editButton = new JButton();
+		editButton.setLayout(new BorderLayout(6, 0));
+		editButton.add(nameLabel, BorderLayout.CENTER);
+		editButton.add(countLabel, BorderLayout.EAST);
+		editButton.setBackground(ColorScheme.DARK_GRAY_HOVER_COLOR);
+		editButton.setFocusPainted(false);
+		editButton.setContentAreaFilled(false);
+		editButton.setOpaque(false);
+		editButton.setBorder(BorderFactory.createCompoundBorder(
+			BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR, 1),
+			new EmptyBorder(4, 6, 4, 6)));
+		editButton.setToolTipText("Edit this list's items");
+		editButton.addActionListener(e -> panel.openEditor(list.getId()));
+		editButton.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mouseEntered(MouseEvent e)
+			{
+				editButton.setContentAreaFilled(true);
+			}
+
+			@Override
+			public void mouseExited(MouseEvent e)
+			{
+				editButton.setContentAreaFilled(false);
+			}
+		});
+
+		JCheckBox enabledBox = DropListsPanel.createCheckBox(list.isEnabled(), "Toggle left-click drop on/off",
+			enabled -> dropListManager.setListEnabled(list.getId(), enabled));
+
+		JMenuItem copyItem = new JMenuItem("Copy list");
+		copyItem.addActionListener(e -> copyListToClipboard(list.getId()));
+
+		JMenuItem deleteItem = new JMenuItem("Delete list");
+		deleteItem.addActionListener(e ->
+		{
+			dropListManager.deleteList(list.getId());
+			panel.refreshLists();
+		});
+
+		JPopupMenu popupMenu = new JPopupMenu();
+		popupMenu.add(copyItem);
+		popupMenu.add(deleteItem);
+
+		JPanel row = new JPanel(new BorderLayout(6, 0));
+		row.setOpaque(false);
+		row.setComponentPopupMenu(popupMenu);
+		editButton.setComponentPopupMenu(popupMenu);
+		row.add(enabledBox, BorderLayout.WEST);
+		row.add(editButton, BorderLayout.CENTER);
+		return row;
+	}
+
+	private void copyListToClipboard(String listId)
+	{
+		String data = dropListManager.exportList(listId);
+		if (data == null)
+		{
+			return;
+		}
+
+		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(data), null);
+	}
+
+	private void importListFromClipboard()
+	{
+		String data;
+		try
+		{
+			data = (String) Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
+		}
+		catch (UnsupportedFlavorException | IOException | IllegalStateException ex)
+		{
+			// IllegalStateException means another application is holding the clipboard
+			log.debug("Failed to read clipboard for list import", ex);
+			data = null;
+		}
+
+		importList(data);
+	}
+
+	void importList(String data)
+	{
+		DropList created = data == null ? null : dropListManager.importList(data.trim());
+		if (created == null)
+		{
+			panel.setStatus("The clipboard does not contain a drop list. Use \"Copy list\" on a list to share it.");
+			return;
+		}
+
+		panel.openEditor(created.getId());
+	}
+}

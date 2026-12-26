@@ -143,7 +143,7 @@ public class DropListsPlugin extends Plugin
 					.setOption("Remove from drop list")
 					.setTarget(target)
 					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.removeItemFromInventory(canonicalId));
+					.onClick(e -> panel.removeItem(listId, canonicalId));
 			}
 			else
 			{
@@ -151,7 +151,7 @@ public class DropListsPlugin extends Plugin
 					.setOption("Add to drop list")
 					.setTarget(target)
 					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.addItemFromInventory(canonicalId));
+					.onClick(e -> panel.addItem(listId, canonicalId));
 			}
 			break;
 		}

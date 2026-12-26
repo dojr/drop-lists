@@ -166,13 +166,6 @@ class DropListManager
 		return itemManager.canonicalize(itemId);
 	}
 
-	/** Must be called on the client thread. */
-	String getItemName(int itemId)
-	{
-		String name = itemManager.getItemComposition(itemId).getName();
-		return name == null || name.equals("null") ? "Unknown item " + itemId : name;
-	}
-
 	/** Safe to call from any thread. */
 	boolean listContainsItem(String listId, int canonicalItemId)
 	{

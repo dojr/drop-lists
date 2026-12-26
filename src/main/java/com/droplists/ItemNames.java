@@ -6,9 +6,11 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import javax.inject.Singleton;
 
 /**
@@ -25,13 +27,34 @@ class ItemNames
 	/**
 	 * Returns every item with exactly this name, ignoring case. Different items can share a name.
 	 */
-	synchronized List<Integer> find(String name)
+	List<Integer> find(String name)
+	{
+		return getIdsByName().getOrDefault(name, List.of());
+	}
+
+	/**
+	 * Returns the items whose lower case name matches.
+	 */
+	Map<String, List<Integer>> search(Predicate<String> matches)
+	{
+		Map<String, List<Integer>> found = new LinkedHashMap<>();
+		getIdsByName().forEach((name, itemIds) ->
+		{
+			if (matches.test(name.toLowerCase()))
+			{
+				found.put(name, itemIds);
+			}
+		});
+		return found;
+	}
+
+	private synchronized Map<String, List<Integer>> getIdsByName()
 	{
 		if (idsByName == null)
 		{
 			idsByName = load();
 		}
-		return idsByName.getOrDefault(name, List.of());
+		return idsByName;
 	}
 
 	private static Map<String, List<Integer>> load()

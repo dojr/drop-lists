@@ -8,8 +8,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
-import java.awt.event.FocusEvent;
-import java.awt.event.FocusListener;
+import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,7 +21,6 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
@@ -44,6 +42,7 @@ import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
+import net.runelite.client.util.AsyncBufferedImage;
 import net.runelite.http.api.item.ItemPrice;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -54,12 +53,12 @@ import org.junit.Test;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.atMost;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,6 +71,8 @@ public class DropListsTest
 	private static final int TIN_ORE = 438;
 	private static final int IRON_ORE = 440;
 	private static final int PRAYER_POTION_4 = 2434;
+	private static final int PRAYER_POTION_3 = 139;
+	private static final int PRAYER_POTION_2 = 141;
 	private static final int PRAYER_POTION_1 = 143;
 	private static final int DRAGON_DAGGER = 1215;
 	private static final int DRAGON_DAGGER_PP = 5698;
@@ -144,17 +145,20 @@ public class DropListsTest
 		addTradeable(TIN_ORE, "Tin ore");
 		addTradeable(IRON_ORE, "Iron ore");
 		addTradeable(PRAYER_POTION_1, "Prayer potion(1)");
+		addTradeable(PRAYER_POTION_2, "Prayer potion(2)");
+		addTradeable(PRAYER_POTION_3, "Prayer potion(3)");
 		addTradeable(PRAYER_POTION_4, "Prayer potion(4)");
 		addTradeable(DRAGON_DAGGER, "Dragon dagger");
 		addTradeable(DRAGON_DAGGER_PP, "Dragon dagger(p++)");
 		itemNames.put(PAYDIRT, "Pay-dirt");
+		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
 
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(itemManager.canonicalize(anyInt())).thenAnswer(i -> i.getArgument(0));
 		when(itemManager.getItemComposition(anyInt())).thenAnswer(i ->
 		{
 			ItemComposition composition = mock(ItemComposition.class);
-			when(composition.getName()).thenReturn(itemNames.getOrDefault(i.<Integer>getArgument(0), "null"));
+			when(composition.getName()).thenReturn(getItemName(i.getArgument(0)));
 			return composition;
 		});
 		when(itemManager.search(anyString())).thenAnswer(i ->
@@ -162,6 +166,7 @@ public class DropListsTest
 			String query = i.<String>getArgument(0).toLowerCase();
 			return prices.stream().filter(p -> p.getName().toLowerCase().contains(query)).collect(Collectors.toList());
 		});
+		when(itemManager.getImage(anyInt())).thenAnswer(i -> new AsyncBufferedImage(clientThread, 36, 32, BufferedImage.TYPE_INT_ARGB));
 		when(configManager.getConfiguration(anyString(), anyString())).thenAnswer(i -> config.get(i.<String>getArgument(1)));
 		doAnswer(i -> config.put(i.getArgument(1), i.getArgument(2)))
 			.when(configManager).setConfiguration(anyString(), anyString(), any(String.class));
@@ -183,75 +188,16 @@ public class DropListsTest
 	}
 
 	@Test
-	public void leavingEditorUntouchedKeepsUntradeableItems() throws Exception
+	public void editorShowsTheItemsAndLeavingKeepsThem() throws Exception
 	{
 		DropList list = createList("Mining", IRON_ORE, PAYDIRT);
 		openEditor("Mining");
 		settle();
-		assertEquals("Iron ore, Pay-dirt", itemsText());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
 
 		back();
 		settle();
 		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
-	}
-
-	@Test
-	public void editingOtherItemsKeepsUntradeableItems() throws Exception
-	{
-		DropList list = createList("Mining", IRON_ORE, PAYDIRT);
-		openEditor("Mining");
-		settle();
-
-		type("tin ore, pay-dirt");
-		back();
-		settle();
-		assertEquals(List.of(PAYDIRT, TIN_ORE), list.getItemIds());
-	}
-
-	@Test
-	public void leavingBeforeNamesLoadKeepsItems() throws Exception
-	{
-		DropList list = createList("Mining", IRON_ORE, COPPER_ORE);
-		openEditor("Mining");
-		back();
-		settle();
-		assertEquals(List.of(IRON_ORE, COPPER_ORE), list.getItemIds());
-	}
-
-	@Test
-	public void openingAnotherListKeepsPendingEdit() throws Exception
-	{
-		DropList first = createList("First", IRON_ORE);
-		DropList second = createList("Second", COPPER_ORE);
-		openEditor("First");
-		settle();
-
-		type("Iron ore, Tin ore");
-		back();
-		openEditor("Second");
-		settle();
-
-		assertEquals(List.of(IRON_ORE, TIN_ORE), first.getItemIds());
-		assertEquals(List.of(COPPER_ORE), second.getItemIds());
-		assertEquals("Copper ore", itemsText());
-	}
-
-	@Test
-	public void reopeningListShowsPendingEdit() throws Exception
-	{
-		DropList list = createList("Mining", IRON_ORE);
-		openEditor("Mining");
-		settle();
-
-		type("Iron ore, Tin ore");
-		back();
-		openEditor("Mining");
-		settle();
-		assertEquals("Iron ore, Tin ore", itemsText());
-
-		back();
-		settle();
-		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
 	}
 
 	@Test
@@ -261,81 +207,152 @@ public class DropListsTest
 		settle();
 		DropList list = manager.getLists().get(0);
 		assertTrue(list.isEnabled());
-		assertEquals("New list", find(panel, JTextField.class, f -> true).getSelectedText());
+		assertEquals("New list", nameField().getSelectedText());
 
-		type("Iron ore");
-		back();
-		settle();
+		add("Iron ore");
 		assertEquals("Drop", leftClickOption(IRON_ORE));
 	}
 
 	@Test
-	public void overviewCountsUpdateAfterPendingSave() throws Exception
+	public void searchingListsBestMatchesFirst() throws Exception
 	{
-		createList("Mining", IRON_ORE);
-		openEditor("Mining");
+		createList("Junk", COPPER_ORE);
+		openEditor("Junk");
 		settle();
-		type("Iron ore, Tin ore");
-		back();
-		settle();
-		assertNotNull(findButton(text -> text.contains("2 items")));
+		search("coal");
+		assertEquals(List.of("Coal", "Coal bag", "Coal fragment"), rows().subList(0, 3));
+		assertTrue(rows().contains("Ground charcoal"));
+
+		search("");
+		assertEquals(List.of("Copper ore"), rows());
 	}
 
 	@Test
-	public void unmatchedNamesStayInTheTextAndAreReported() throws Exception
+	public void clickingAResultAddsAndRemovesIt() throws Exception
 	{
-		DropList list = createList("Mining", IRON_ORE);
-		openEditor("Mining");
-		settle();
-
-		type("Iron ore, Copper oer, tin ore");
-		blurItems();
-		settle();
-		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
-		assertEquals("Iron ore, Copper oer, Tin ore", itemsText());
-		assertTrue(statusContains("Copper oer"));
-
-		// Still reported after going back
-		back();
-		settle();
-		assertTrue(statusContains("Copper oer"));
-	}
-
-	@Test
-	public void untradeableItemsCanBeTyped() throws Exception
-	{
-		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
 		DropList list = createList("Junk", IRON_ORE);
 		openEditor("Junk");
 		settle();
-		type("Iron ore, damaged armour, null");
-		blurItems();
-		settle();
-		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
-		assertEquals("Iron ore, Damaged armour, null", itemsText());
-		assertTrue(statusContains("no match for: null."));
+		search("dragon dagger");
+		clickRow("Dragon dagger(p++)", "+");
+		assertEquals(List.of(IRON_ORE, DRAGON_DAGGER_PP), list.getItemIds());
+		assertEquals("dragon dagger", searchField().getText());
+
+		clickRow("Dragon dagger(p++)", "×");
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
 	}
 
 	@Test
-	public void typedNameCoversEveryUntradeableItemWithThatName() throws Exception
+	public void removingAnItemFromTheList() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE, PAYDIRT);
+		openEditor("Mining");
+		settle();
+		clickRow("Iron ore", "×");
+		assertEquals(List.of("Pay-dirt"), rows());
+		assertEquals(List.of(PAYDIRT), list.getItemIds());
+	}
+
+	@Test
+	public void enterAddsAnExactNameAndClearsTheSearch() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		add("damaged armour");
+		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
+		assertEquals(List.of("Iron ore", "Damaged armour"), rows());
+		assertEquals("", searchField().getText());
+	}
+
+	@Test
+	public void enterAddsTheOnlyResult() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("damaged armo");
+		assertEquals(List.of(DAMAGED_ARMOUR), list.getItemIds());
+	}
+
+	@Test
+	public void enterDoesNotGuessBetweenResults() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("dragon dag");
+		assertTrue(list.getItemIds().isEmpty());
+		assertTrue(statusContains("no item is called: dragon dag."));
+		assertEquals("dragon dag", searchField().getText());
+
+		// Typing on clears the message
+		search("dragon dagger");
+		assertFalse(statusContains(""));
+	}
+
+	@Test
+	public void severalNamesCanBePasted() throws Exception
+	{
+		DropList list = createList("Mining");
+		openEditor("Mining");
+		settle();
+		add("tin ore, Copper oer, iron ORE, null");
+		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
+		// What was not found stays to be corrected
+		assertEquals("Copper oer, null", searchField().getText());
+		assertTrue(statusContains("Copper oer, null."));
+	}
+
+	@Test
+	public void longReportsAreShortened() throws Exception
+	{
+		createList("Mining");
+		openEditor("Mining");
+		settle();
+		add("x1, x2, x3, x4, x5, x6, x7");
+		assertTrue(statusContains("x1, x2, x3, x4, x5 and 2 more"));
+	}
+
+	@Test
+	public void wildcardAddsEveryVersion() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		search("prayer potion(*), zzz*");
+		assertEquals(List.of("Prayer potion(1)", "Prayer potion(2)", "Prayer potion(3)", "Prayer potion(4)"), rows());
+
+		add("prayer potion(*), zzz*");
+		assertEquals(List.of(PRAYER_POTION_1, PRAYER_POTION_2, PRAYER_POTION_3, PRAYER_POTION_4), list.getItemIds());
+		assertEquals("zzz*", searchField().getText());
+	}
+
+	@Test
+	public void wildcardThatMatchesTooMuchAddsNothing() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("*");
+		assertTrue(list.getItemIds().isEmpty());
+		assertTrue(statusContains("can be added at once"));
+	}
+
+	@Test
+	public void oneNameCoversEveryUntradeableItemWithThatName() throws Exception
 	{
 		List<Integer> sameName = injector.getInstance(ItemNames.class).find("graceful hood");
 		assertTrue(sameName.size() > 1);
-		sameName.forEach(id -> itemNames.put(id, "Graceful hood"));
 
 		DropList list = createList("Junk", IRON_ORE);
 		openEditor("Junk");
 		settle();
-		type("Iron ore, graceful hood");
-		blurItems();
-		settle();
-		assertEquals("Iron ore, Graceful hood", itemsText());
+		add("graceful hood");
+		assertEquals(List.of("Iron ore", "Graceful hood"), rows());
 		assertEquals(sameName, list.getItemIds().subList(1, list.getItemIds().size()));
 
-		// Deleting the name removes all of them
-		type("Iron ore");
-		back();
-		settle();
+		clickRow("Graceful hood", "×");
 		assertEquals(List.of(IRON_ORE), list.getItemIds());
 	}
 
@@ -353,110 +370,70 @@ public class DropListsTest
 	}
 
 	@Test
-	public void nameDeletedDuringLookupIsNotAdded() throws Exception
+	public void leavingDuringLookupStillAddsToTheRightList() throws Exception
 	{
-		DropList list = createList("Mining", IRON_ORE);
-		openEditor("Mining");
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second", COPPER_ORE);
+		openEditor("First");
 		settle();
-		type("Iron ore, Tin ore");
-		blurItems();
-		type("Iron ore");
-		blurItems();
-		settle();
-		assertEquals(List.of(IRON_ORE), list.getItemIds());
-		assertEquals("Iron ore", itemsText());
-	}
-
-	@Test
-	public void lookupFinishingAfterReopeningShowsTheItem() throws Exception
-	{
-		DropList list = createList("Junk", IRON_ORE, COPPER_ORE);
-		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
-		openEditor("Junk");
-		settle();
-		type("Iron ore, Damaged armour");
-		// Hold the lookup back until the list has been reopened and loaded
-		Queue<BooleanSupplier> lookup = clientThread.queue;
+		search("Tin ore");
+		pressEnter();
 		back();
-		List<BooleanSupplier> held = new ArrayList<>(lookup);
-		lookup.clear();
-		openEditor("Junk");
+		openEditor("Second");
 		settle();
-		assertEquals("Iron ore", itemsText());
-
-		lookup.addAll(held);
-		settle();
-		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
-		assertEquals("Iron ore, Damaged armour", itemsText());
+		assertEquals(List.of(IRON_ORE, TIN_ORE), first.getItemIds());
+		assertEquals(List.of(COPPER_ORE), second.getItemIds());
+		assertEquals(List.of("Copper ore"), rows());
 	}
 
 	@Test
-	public void longReportsAreShortened() throws Exception
+	public void overviewCountsUpdateAfterPendingAdd() throws Exception
 	{
 		createList("Mining", IRON_ORE);
 		openEditor("Mining");
 		settle();
-		type("x1, x2, x3, x4, x5, x6, x7");
-		blurItems();
+		search("Tin ore");
+		pressEnter();
+		back();
 		settle();
-		assertTrue(statusContains("x1, x2, x3, x4, x5 and 2 more"));
+		assertNotNull(findButton(text -> text.contains("2 items")));
 	}
 
 	@Test
-	public void unmatchedNameIsRetriedOnceItemIsInInventory() throws Exception
+	public void itemsNewerThanTheBundledListAreFoundInTheInventory() throws Exception
 	{
-		// Newer than the bundled item list
 		int newItem = 99999;
 		itemNames.put(newItem, "Brand new item");
 		DropList list = createList("Mining", IRON_ORE);
 		openEditor("Mining");
 		settle();
-		type("Iron ore, brand new item");
-		blurItems();
-		settle();
+		add("brand new item");
 		assertEquals(List.of(IRON_ORE), list.getItemIds());
 
 		ItemContainer inventory = mock(ItemContainer.class);
 		when(inventory.getItems()).thenReturn(new Item[]{new Item(-1, 0), new Item(newItem, 1)});
 		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
-		blurItems();
-		settle();
+		add("brand new item");
 		assertEquals(List.of(IRON_ORE, newItem), list.getItemIds());
-		assertFalse(statusContains("No"));
+		assertFalse(statusContains(""));
 	}
 
 	@Test
-	public void inventoryAddAndRemoveUpdateListAndText() throws Exception
+	public void inventoryAddAndRemoveUpdateTheOpenList() throws Exception
 	{
 		DropList list = createList("Mining", IRON_ORE);
 		openEditor("Mining");
 		settle();
 
-		panel.addItemFromInventory(PAYDIRT);
+		panel.addItem(list.getId(), PAYDIRT);
 		settle();
 		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
-		assertEquals("Iron ore, Pay-dirt", itemsText());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
 
-		panel.removeItemFromInventory(IRON_ORE);
+		panel.removeItem(list.getId(), IRON_ORE);
 		settle();
 		assertEquals(List.of(PAYDIRT), list.getItemIds());
-		assertEquals("Pay-dirt", itemsText());
-	}
-
-	@Test
-	public void inventoryAddDuringPendingSaveKeepsBoth() throws Exception
-	{
-		DropList list = createList("Mining", IRON_ORE);
-		openEditor("Mining");
-		settle();
-
-		type("Iron ore, Tin ore");
-		blurItems();
-		panel.addItemFromInventory(PAYDIRT);
-		settle();
-		back();
-		settle();
-		assertEquals(List.of(IRON_ORE, PAYDIRT, TIN_ORE), list.getItemIds());
+		assertEquals(List.of("Pay-dirt"), rows());
 	}
 
 	@Test
@@ -467,41 +444,44 @@ public class DropListsTest
 		settle();
 		onEdt(() ->
 		{
-			find(panel, JTextField.class, f -> true).setText("Ores");
+			nameField().setText("Ores");
 			panel.onDeactivate();
 		});
 		assertEquals("Ores", list.getName());
 	}
 
 	@Test
-	public void unchangedListIsNotLookedUpOrWritten() throws Exception
+	public void unchangedListIsNotWritten() throws Exception
 	{
 		createList("Mining", IRON_ORE, PAYDIRT);
 		openEditor("Mining");
 		settle();
-		clearInvocations(configManager, itemManager);
-
-		blurItems();
+		clearInvocations(configManager);
+		add("Iron ore");
 		back();
 		settle();
-		verify(itemManager, never()).search(anyString());
 		verify(configManager, never()).setConfiguration(anyString(), anyString(), any(String.class));
 	}
 
 	@Test
-	public void editIsSavedOnceAndOnlyLooksUpNewNames() throws Exception
+	public void iconsAreOnlyLoadedWhenShown() throws Exception
 	{
-		createList("Mining", IRON_ORE, COPPER_ORE);
-		openEditor("Mining");
+		Integer[] itemIds = new Integer[200];
+		Arrays.setAll(itemIds, i -> 1000 + i);
+		Arrays.stream(itemIds).forEach(id -> itemNames.put(id, "Item " + id));
+		createList("Long", itemIds);
+		openEditor("Long");
 		settle();
-		clearInvocations(configManager, itemManager);
+		assertEquals(200, rows().size());
 
-		type("Iron ore, Copper ore, Tin ore");
-		blurItems();
-		back();
-		settle();
-		verify(itemManager, times(1)).search(anyString());
-		verify(configManager, times(1)).setConfiguration(anyString(), eq(DropListsConfig.LISTS_KEY), any(String.class));
+		onEdt(() ->
+		{
+			panel.setSize(225, 600);
+			layOut(panel);
+			panel.paint(new BufferedImage(225, 600, BufferedImage.TYPE_INT_ARGB).createGraphics());
+		});
+		verify(itemManager, atLeast(5)).getImage(anyInt());
+		verify(itemManager, atMost(20)).getImage(anyInt());
 	}
 
 	@Test
@@ -557,15 +537,15 @@ public class DropListsTest
 	{
 		for (String bad : Arrays.asList(null, "", "hello", "{}", "[1]"))
 		{
-			onEdt(() -> panel.importList(bad));
+			onEdt(() -> find(panel, ListsView.class, v -> true).importList(bad));
 			assertTrue("no message for " + bad, statusContains("clipboard"));
 		}
 		assertTrue(manager.getLists().isEmpty());
 
-		onEdt(() -> panel.importList("{\"name\":\"Shared\",\"itemIds\":[440,null,440,12011]}"));
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("{\"name\":\"Shared\",\"itemIds\":[440,null,440,12011]}"));
 		settle();
 		assertEquals(List.of(IRON_ORE, PAYDIRT), manager.getLists().get(0).getItemIds());
-		assertEquals("Iron ore, Pay-dirt", itemsText());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
 		assertFalse(statusContains("clipboard"));
 	}
 
@@ -576,13 +556,18 @@ public class DropListsTest
 		when(client.getGameState()).thenReturn(GameState.STARTING);
 		openEditor("Mining");
 		settle();
-		assertFalse(itemsArea().isEditable());
+		assertTrue(rows().isEmpty());
 
 		when(client.getGameState()).thenReturn(GameState.LOGIN_SCREEN);
 		settle();
-		assertTrue(itemsArea().isEditable());
-		assertEquals("Iron ore", itemsText());
+		assertEquals(List.of("Iron ore"), rows());
 		assertEquals(List.of(IRON_ORE), list.getItemIds());
+	}
+
+	private String getItemName(int id)
+	{
+		return itemNames.computeIfAbsent(id, i -> injector.getInstance(ItemNames.class).search(name -> true).entrySet().stream()
+			.filter(e -> e.getValue().contains(i)).map(Map.Entry::getKey).findFirst().orElse("null"));
 	}
 
 	private void addTradeable(int id, String name)
@@ -615,31 +600,81 @@ public class DropListsTest
 		onEdt(() -> findButton("<"::equals).doClick(0));
 	}
 
-	private void type(String text) throws Exception
+	private void search(String text) throws Exception
 	{
-		onEdt(() -> itemsArea().setText(text));
+		onEdt(() -> searchField().setText(text));
 	}
 
-	private void blurItems() throws Exception
+	private void pressEnter() throws Exception
+	{
+		onEdt(() -> searchField().postActionEvent());
+	}
+
+	private void add(String text) throws Exception
+	{
+		search(text);
+		pressEnter();
+		settle();
+	}
+
+	private JTextField nameField()
+	{
+		return find(panel, JTextField.class, f -> f != searchField());
+	}
+
+	private JTextField searchField()
+	{
+		return find(panel, JTextField.class, f -> f.getClientProperty("JTextField.placeholderText") != null);
+	}
+
+	/** The names of the items shown in the editor. */
+	private List<String> rows() throws Exception
+	{
+		List<String> names = new ArrayList<>();
+		onEdt(() -> findRows().forEach(row -> names.add(find(row, JLabel.class, l -> true).getText())));
+		return names;
+	}
+
+	private void clickRow(String name, String button) throws Exception
 	{
 		onEdt(() ->
 		{
-			FocusEvent event = new FocusEvent(itemsArea(), FocusEvent.FOCUS_LOST);
-			for (FocusListener listener : itemsArea().getFocusListeners())
+			for (Container row : findRows())
 			{
-				listener.focusLost(event);
+				if (find(row, JLabel.class, l -> true).getText().equals(name))
+				{
+					find(row, JButton.class, b -> b.getText().equals(button)).doClick(0);
+					return;
+				}
 			}
+			throw new AssertionError("No row for " + name);
 		});
+		settle();
 	}
 
-	private JTextArea itemsArea()
+	private List<Container> findRows()
 	{
-		return find(panel, JTextArea.class, a -> true);
+		ItemIcon first = find(panel, ItemIcon.class, i -> true);
+		if (first == null)
+		{
+			return List.of();
+		}
+		return Arrays.stream(first.getParent().getParent().getComponents())
+			.map(c -> (Container) c)
+			.filter(row -> find(row, ItemIcon.class, i -> true) != null)
+			.collect(Collectors.toList());
 	}
 
-	private String itemsText()
+	private static void layOut(Container container)
 	{
-		return itemsArea().getText();
+		container.doLayout();
+		for (Component child : container.getComponents())
+		{
+			if (child instanceof Container)
+			{
+				layOut((Container) child);
+			}
+		}
 	}
 
 	private boolean statusContains(String text)
