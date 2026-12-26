@@ -51,11 +51,15 @@ import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
+import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.LinkBrowser;
+import net.runelite.client.util.SwingUtil;
 import net.runelite.http.api.item.ItemPrice;
 
 @Slf4j
 class DropListsPanel extends PluginPanel
 {
+	private static final String GITHUB_URL = "https://github.com/dojr/drop-lists";
 	private static final int MAX_REPORTED_NAMES = 5;
 	private static final Color CHECK_COLOR = new Color(218, 165, 32);
 	private static final Icon UNCHECKED_ICON = checkboxIcon(false);
@@ -158,6 +162,19 @@ class DropListsPanel extends PluginPanel
 		JLabel title = new JLabel("Drop Lists");
 		title.setForeground(Color.WHITE);
 
+		BufferedImage githubIcon = ImageUtil.loadImageResource(DropListsPanel.class, "github.png");
+		JButton githubButton = new JButton(new ImageIcon(ImageUtil.alphaOffset(githubIcon, 0.6f)));
+		githubButton.setRolloverIcon(new ImageIcon(githubIcon));
+		SwingUtil.removeButtonDecorations(githubButton);
+		githubButton.setBorder(BorderFactory.createEmptyBorder());
+		githubButton.setToolTipText("Open Drop Lists on GitHub");
+		githubButton.addActionListener(e -> LinkBrowser.browse(GITHUB_URL));
+
+		JPanel titleRow = new JPanel(new BorderLayout());
+		titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		titleRow.add(title, BorderLayout.CENTER);
+		titleRow.add(githubButton, BorderLayout.EAST);
+
 		JButton newListButton = new JButton("New list");
 		newListButton.addActionListener(e ->
 		{
@@ -178,7 +195,7 @@ class DropListsPanel extends PluginPanel
 		buttons.add(newListButton);
 		buttons.add(importButton);
 
-		header.add(title, BorderLayout.NORTH);
+		header.add(titleRow, BorderLayout.NORTH);
 
 		// BorderLayout leaves no gap while the status is hidden
 		JPanel actions = new JPanel(new BorderLayout(0, 4));
