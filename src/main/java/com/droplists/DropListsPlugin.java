@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.ItemComposition;
 import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
@@ -26,6 +27,7 @@ import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.PluginChanged;
 import net.runelite.client.events.ProfileChanged;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
@@ -36,6 +38,7 @@ import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ColorUtil;
 import net.runelite.client.util.HotkeyListener;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.QuantityFormatter;
 import net.runelite.client.util.Text;
 
 @Slf4j
@@ -81,6 +84,12 @@ public class DropListsPlugin extends Plugin
 
 	@Inject
 	private ItemNames itemNames;
+
+	@Inject
+	private ItemManager itemManager;
+
+	@Inject
+	private ItemLookup itemLookup;
 
 	@Inject
 	private ScheduledExecutorService executor;
@@ -300,10 +309,31 @@ public class DropListsPlugin extends Plugin
 		if (listed)
 		{
 			panel.removeItem(listId, itemId);
+			return;
 		}
-		else
+
+		ItemComposition composition = itemManager.getItemComposition(itemId);
+		long value = itemLookup.getItemValue(composition);
+		if (itemLookup.isValuable(value))
 		{
-			panel.addItem(listId, itemId);
+			String name = composition.getMembersName();
+			if (name == null || name.equals("null"))
+			{
+				name = "Item " + itemId;
+			}
+			String message = name + " cannot be added: worth " + QuantityFormatter.formatNumber(value)
+				+ " gp (at or above the " + QuantityFormatter.formatNumber(config.valueWarning()) + " gp value threshold).";
+			if (client.getGameState() == GameState.LOGGED_IN)
+			{
+				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", "Drop Lists: " + message, null);
+			}
+			if (listId.equals(panel.getSelectedListId()))
+			{
+				SwingUtilities.invokeLater(() -> panel.showError(message));
+			}
+			return;
 		}
+
+		panel.addItem(listId, itemId);
 	}
 }

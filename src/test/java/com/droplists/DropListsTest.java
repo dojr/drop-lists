@@ -35,6 +35,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
@@ -1036,6 +1037,200 @@ public class DropListsTest
 		assertEquals(List.of(IRON_ORE, PAYDIRT), manager.getLists().get(0).getItemIds());
 		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
 		assertFalse(statusContains("clipboard"));
+	}
+
+	@Test
+	public void importSupportsCommaSeparatedItemNames() throws Exception
+	{
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("tin ore, \n iron ORE , Pay-dirt, Copper oer"));
+		settle();
+		assertEquals(1, manager.getLists().size());
+		DropList imported = manager.getLists().get(0);
+		assertEquals("Imported list", imported.getName());
+		assertFalse(imported.isEnabled());
+		assertEquals(List.of(IRON_ORE, PAYDIRT, TIN_ORE), imported.getItemIds());
+		assertEquals(List.of("Iron ore", "Pay-dirt", "Tin ore"), rows());
+		assertEquals("Imported list", nameField().getSelectedText());
+		assertTrue(statusContains("Copper oer"));
+
+		back();
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("prayer potion(*)"));
+		settle();
+		assertEquals(2, manager.getLists().size());
+		assertEquals(List.of(PRAYER_POTION_1, PRAYER_POTION_2, PRAYER_POTION_3, PRAYER_POTION_4),
+			manager.getLists().get(1).getItemIds());
+		assertFalse(statusContains(""));
+
+		// Huge wildcards are rejected without creating a list
+		back();
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("*"));
+		assertEquals(2, manager.getLists().size());
+		assertTrue(statusContains("can be added at once"));
+	}
+
+	@Test
+	public void importFiltersOutItemsAboveValueThreshold() throws Exception
+	{
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(500L);
+
+		// Comma-separated import with only valuable items does not create an empty list
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("Dragon dagger"));
+		settle();
+		assertTrue(manager.getLists().isEmpty());
+		assertTrue(statusContains("100,000 gp value threshold: Dragon dagger"));
+
+		// Comma-separated import with a mix creates the list with allowed items and reports blocked ones
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("Iron ore, Dragon dagger, Copper oer"));
+		settle();
+		assertEquals(1, manager.getLists().size());
+		assertEquals(List.of(IRON_ORE), manager.getLists().get(0).getItemIds());
+		assertEquals(List.of("Iron ore"), rows());
+		assertTrue(statusContains("Dragon dagger"));
+		assertTrue(statusContains("Copper oer"));
+
+		// JSON import also filters out items at or above the value threshold
+		back();
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList(
+			"{\"name\":\"Shared\",\"itemIds\":[440,1215,12011]}"));
+		settle();
+		assertEquals(2, manager.getLists().size());
+		assertEquals("Shared", manager.getLists().get(1).getName());
+		assertEquals(List.of(IRON_ORE, PAYDIRT), manager.getLists().get(1).getItemIds());
+		assertTrue(statusContains("100,000 gp value threshold: Dragon dagger"));
+	}
+
+	@Test
+	public void valuableSearchResultsShowRedOutlineTooltipAndCannotBeAdded() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		when(itemManager.getItemPrice(DRAGON_DAGGER_PP)).thenReturn(99_999L);
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+
+		search("dragon dagger");
+		settle();
+
+		JPanel blockedRow = findItemRow("Dragon dagger");
+		assertNotNull(blockedRow.getBorder());
+		assertNotNull(find(blockedRow, JLabel.class, l -> "1.25M gp".equals(l.getText())));
+		assertTrue(blockedRow.getToolTipText().contains("1,250,000 gp"));
+		assertTrue(blockedRow.getToolTipText().contains("Cannot be added"));
+		assertTrue(blockedRow.getToolTipText().contains("100,000 gp"));
+
+		JButton blockedButton = find(blockedRow, JButton.class, b -> "+".equals(b.getText()));
+		assertFalse(blockedButton.isEnabled());
+		assertEquals(blockedRow.getToolTipText(), blockedButton.getToolTipText());
+
+		// Clicking the button or row does not add it
+		onEdt(() ->
+		{
+			blockedButton.doClick(0);
+			mouse(blockedRow, MouseEvent.MOUSE_PRESSED, 0);
+			mouse(blockedRow, MouseEvent.MOUSE_RELEASED, 0);
+		});
+		settle();
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+
+		// Item just below threshold has no red outline and can be added normally
+		JPanel allowedRow = findItemRow("Dragon dagger(p++)");
+		assertNull(allowedRow.getBorder());
+		assertTrue(find(allowedRow, JButton.class, b -> "+".equals(b.getText())).isEnabled());
+
+		// Pressing Enter for a single valuable item or bulk list blocks only the valuable item
+		add("Dragon dagger");
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+		assertEquals("Dragon dagger", searchField().getText());
+		assertTrue(statusContains("100,000 gp value threshold: Dragon dagger"));
+
+		add("Tin ore, Dragon dagger");
+		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
+		assertEquals("Dragon dagger", searchField().getText());
+		assertTrue(statusContains("Dragon dagger"));
+
+		// Turning off the value threshold updates open search results and allows adding
+		when(pluginConfig.valueWarning()).thenReturn(0);
+		ConfigChanged event = new ConfigChanged();
+		event.setGroup(DropListsConfig.CONFIG_GROUP);
+		event.setKey(DropListsConfig.VALUE_WARNING_KEY);
+		plugin.onConfigChanged(event);
+		settle();
+
+		JPanel unblockedRow = findItemRow("Dragon dagger");
+		assertNull(unblockedRow.getBorder());
+		assertTrue(find(unblockedRow, JButton.class, b -> "+".equals(b.getText())).isEnabled());
+		clickRow("Dragon dagger", "+");
+		assertEquals(List.of(IRON_ORE, TIN_ORE, DRAGON_DAGGER), list.getItemIds());
+
+		// Re-enabling threshold still allows removing an already-listed valuable item
+		when(pluginConfig.valueWarning()).thenReturn(100_000);
+		plugin.onConfigChanged(event);
+		settle();
+		JPanel listedRow = findItemRow("Dragon dagger");
+		assertNotNull(listedRow.getBorder());
+		assertTrue(find(listedRow, JButton.class, b -> "×".equals(b.getText())).isEnabled());
+		clickRow("Dragon dagger", "×");
+		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void highAlchemyValueAboveThresholdPreventsAdding() throws Exception
+	{
+		when(itemManager.getItemComposition(PAYDIRT)).thenAnswer(i ->
+		{
+			ItemComposition composition = mock(ItemComposition.class);
+			when(composition.getId()).thenReturn(PAYDIRT);
+			when(composition.getName()).thenReturn("Pay-dirt");
+			when(composition.getMembersName()).thenReturn("Pay-dirt");
+			when(composition.getHaPrice()).thenReturn(100_000);
+			when(composition.getInventoryActions()).thenReturn(new String[]{null, null, null, null, "Drop"});
+			return composition;
+		});
+
+		DropList list = createList("Mining");
+		openEditor("Mining");
+		settle();
+		search("pay-dirt");
+		settle();
+
+		JPanel row = findItemRow("Pay-dirt");
+		assertNotNull(row.getBorder());
+		assertFalse(find(row, JButton.class, b -> "+".equals(b.getText())).isEnabled());
+		assertTrue(row.getToolTipText().contains("Cannot be added"));
+
+		add("Pay-dirt");
+		assertTrue(list.getItemIds().isEmpty());
+		assertTrue(statusContains("Pay-dirt"));
+	}
+
+	@Test
+	public void inventoryMenuPreventsAddingItemsAboveValueThreshold() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second", DRAGON_DAGGER);
+		openEditor("First");
+		settle();
+
+		// Open-list menu blocks adding valuable item and informs user in chat and panel
+		openInventoryMenu(plugin, DRAGON_DAGGER).click("Add to drop list");
+		settle();
+		assertEquals(List.of(IRON_ORE), first.getItemIds());
+		assertTrue(statusContains("Dragon dagger cannot be added"));
+		verify(client).addChatMessage(eq(ChatMessageType.GAMEMESSAGE), anyString(),
+			eq("Drop Lists: Dragon dagger cannot be added: worth 1,250,000 gp (at or above the 100,000 gp value threshold)."),
+			any());
+
+		// Shift submenu also blocks adding valuable item, but allows removing it from a list it's already on
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		openInventoryMenu(plugin, DRAGON_DAGGER).click("> Add to First");
+		openInventoryMenu(plugin, DRAGON_DAGGER).click("> Remove from Second");
+		settle();
+		assertEquals(List.of(IRON_ORE), first.getItemIds());
+		assertEquals(List.of(), second.getItemIds());
 	}
 
 	@Test

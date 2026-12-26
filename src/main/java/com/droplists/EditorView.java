@@ -13,17 +13,15 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -48,8 +46,7 @@ import net.runelite.client.util.SwingUtil;
 class EditorView extends JPanel
 {
 	private static final int MAX_SHOWN_RESULTS = 30;
-	private static final int MAX_ITEMS_ADDED_AT_ONCE = 100;
-	private static final int MAX_REPORTED_NAMES = 5;
+	static final int MAX_ITEMS_ADDED_AT_ONCE = 100;
 	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
 	private static final Border WARNING_BORDER = new LineBorder(ColorScheme.PROGRESS_ERROR_COLOR)
 	{
@@ -82,6 +79,9 @@ class EditorView extends JPanel
 	// Cached search results for the current searchField text so pressing Enter does not re-scan.
 	private String lastSearchText;
 	private Map<String, Integer> lastSearchResults;
+	// Cached item values for search results (itemId -> gp value), loaded lazily on the client thread.
+	private final Map<Integer, Long> searchResultValues = new HashMap<>();
+	private final Set<Integer> pendingValueIds = new HashSet<>();
 
 	EditorView(DropListsPanel panel, DropListManager dropListManager, ItemLookup itemLookup,
 		LeftClickTracker leftClickTracker, ItemManager itemManager, DropList list)
@@ -340,7 +340,7 @@ class EditorView extends JPanel
 	{
 		rows.removeAll();
 		String searchText = searchField.getText();
-		List<String> typed = splitNames(searchText);
+		List<String> typed = ItemLookup.splitNames(searchText);
 		if (itemsByName == null)
 		{
 			rows.add(DropListsPanel.createSmallLabel("Loading items..."));
@@ -370,6 +370,8 @@ class EditorView extends JPanel
 			rows.add(DropListsPanel.createSmallLabel("Press Enter to add " + (results.size() == 1 ? "this item"
 				: "these " + results.size() + " items")));
 		}
+		List<Integer> missingValueIds = null;
+		boolean checkValue = itemLookup.hasValueThreshold();
 		int shown = 0;
 		for (Map.Entry<String, Integer> result : results.entrySet())
 		{
@@ -377,7 +379,44 @@ class EditorView extends JPanel
 			{
 				break;
 			}
-			rows.add(buildItemRow(result.getKey(), result.getValue()));
+			String name = result.getKey();
+			int iconId = result.getValue();
+			if (checkValue && !itemsByName.containsKey(name)
+				&& !searchResultValues.containsKey(iconId) && pendingValueIds.add(iconId))
+			{
+				if (missingValueIds == null)
+				{
+					missingValueIds = new ArrayList<>();
+				}
+				missingValueIds.add(iconId);
+			}
+			rows.add(buildItemRow(name, iconId));
+		}
+
+		if (missingValueIds != null)
+		{
+			final List<Integer> requested = missingValueIds;
+			itemLookup.getValues(requested, values ->
+			{
+				pendingValueIds.removeAll(requested);
+				if (!panel.isOpen(this))
+				{
+					return;
+				}
+				boolean hasValuable = false;
+				for (Map.Entry<Integer, Long> entry : values.entrySet())
+				{
+					searchResultValues.put(entry.getKey(), entry.getValue());
+					if (itemLookup.isValuable(entry.getValue()))
+					{
+						hasValuable = true;
+					}
+				}
+				if (hasValuable && !searchField.getText().isEmpty())
+				{
+					showRows();
+				}
+			});
 		}
 
 		if (results.isEmpty())
@@ -413,14 +452,14 @@ class EditorView extends JPanel
 	private void addTypedItems()
 	{
 		String searchText = searchField.getText();
-		List<String> typed = splitNames(searchText);
+		List<String> typed = ItemLookup.splitNames(searchText);
 		if (typed.isEmpty())
 		{
 			return;
 		}
 
 		Map<String, Integer> results = findResults(searchText, typed);
-		Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		Set<String> names;
 		if (isBulk(typed))
 		{
 			if (results.size() > MAX_ITEMS_ADDED_AT_ONCE)
@@ -430,73 +469,43 @@ class EditorView extends JPanel
 				return;
 			}
 
-			names.addAll(results.keySet());
-			// Names without a match may still be in the inventory, and are reported otherwise
-			List<String> lowerResults = new ArrayList<>(results.size());
-			for (String key : results.keySet())
-			{
-				lowerResults.add(key.toLowerCase(Locale.ROOT));
-			}
-			for (String name : typed)
-			{
-				Predicate<String> matcher = ItemLookup.toMatcher(name);
-				boolean matched = false;
-				for (String lower : lowerResults)
-				{
-					if (matcher.test(lower))
-					{
-						matched = true;
-						break;
-					}
-				}
-				if (!matched)
-				{
-					names.add(name);
-				}
-			}
+			names = ItemLookup.collectLookupNames(typed, results);
 		}
 		else
 		{
+			names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 			names.add(results.size() == 1 ? results.keySet().iterator().next() : typed.get(0));
 		}
 
-		addItems(names, unknown ->
+		addItems(names, remaining ->
 		{
 			if (panel.isOpen(this) && searchField.getText().equals(searchText))
 			{
-				// Leave only what needs correcting
-				searchField.setText(String.join(", ", unknown));
+				// Leave only what was not added
+				searchField.setText(String.join(", ", remaining));
 			}
 		});
 	}
 
 	private void addItems(Collection<String> names, Consumer<Set<String>> callback)
 	{
-		itemLookup.findItems(names, found ->
+		itemLookup.findItems(names, result ->
 		{
-			List<Integer> itemIds = found.values().stream().flatMap(List::stream).collect(Collectors.toList());
-			panel.updateItems(listId, List.of(), itemIds);
-
-			Set<String> unknown = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-			unknown.addAll(names);
-			unknown.removeAll(found.keySet());
-			callback.accept(unknown);
-			if (!unknown.isEmpty())
+			List<Integer> itemIds = result.getAllowedItemIds();
+			if (!itemIds.isEmpty())
 			{
-				panel.showError(describeUnknown(unknown));
+				panel.updateItems(listId, List.of(), itemIds);
+			}
+
+			Set<String> remaining = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+			remaining.addAll(result.getUnknown());
+			remaining.addAll(result.getBlockedByValue());
+			callback.accept(remaining);
+			if (panel.isOpen(this) && (!result.getBlockedByValue().isEmpty() || !result.getUnknown().isEmpty()))
+			{
+				panel.showError(itemLookup.describeNotAdded(result.getBlockedByValue(), result.getUnknown()));
 			}
 		});
-	}
-
-	private static String describeUnknown(Set<String> names)
-	{
-		String unmatched = names.stream().limit(MAX_REPORTED_NAMES).collect(Collectors.joining(", "));
-		if (names.size() > MAX_REPORTED_NAMES)
-		{
-			unmatched += " and " + (names.size() - MAX_REPORTED_NAMES) + " more";
-		}
-		return "Not added, no item is called: " + unmatched
-			+ ". Check the spelling, or right-click the item in your inventory.";
 	}
 
 	private void removeItems(String name)
@@ -515,23 +524,6 @@ class EditorView extends JPanel
 	{
 		List<ListedItem> listedItems = itemsByName.get(name);
 		boolean listed = listedItems != null;
-		Runnable action = () ->
-		{
-			if (isRepeatedClick())
-			{
-				// The first click already changed the rows, so this one is on the wrong item
-				return;
-			}
-
-			if (listed)
-			{
-				removeItems(name);
-			}
-			else
-			{
-				addItems(List.of(name), unknown -> {});
-			}
-		};
 
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
@@ -553,42 +545,70 @@ class EditorView extends JPanel
 					override = overrides.find(item.getId());
 				}
 			}
-			if (itemLookup.isValuable(value))
-			{
-				JLabel valueLabel = DropListsPanel.createSmallLabel(QuantityFormatter.quantityToStackSize(value) + " gp");
-				valueLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
-				east.add(valueLabel, BorderLayout.CENTER);
-			}
 		}
 		else
 		{
+			value = searchResultValues.getOrDefault(iconId, 0L);
 			override = overrides.find(iconId);
 		}
 
-		boolean valuable = listed && itemLookup.isValuable(value);
+		boolean valuable = itemLookup.isValuable(value);
+		boolean blocked = !listed && valuable;
+		if (valuable)
+		{
+			JLabel valueLabel = DropListsPanel.createSmallLabel(QuantityFormatter.quantityToStackSize(value) + " gp");
+			valueLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
+			east.add(valueLabel, BorderLayout.CENTER);
+		}
+
 		if (override != null || valuable)
 		{
 			row.setBorder(WARNING_BORDER);
 		}
-		row.setToolTipText(buildRowTooltip(name, valuable, value, override));
+		String tooltip = buildRowTooltip(name, listed, valuable, value, override);
+		row.setToolTipText(tooltip);
 
 		row.add(new ItemIcon(itemManager, iconId), BorderLayout.WEST);
 		row.add(DropListsPanel.createNameLabel(name), BorderLayout.CENTER);
 
+		Runnable action = () ->
+		{
+			if (isRepeatedClick())
+			{
+				// The first click already changed the rows, so this one is on the wrong item
+				return;
+			}
+
+			if (listed)
+			{
+				removeItems(name);
+			}
+			else
+			{
+				addItems(List.of(name), remaining -> {});
+			}
+		};
+
 		JButton button = new JButton(listed ? "×" : "+");
 		SwingUtil.removeButtonDecorations(button);
 		button.setFont(FontManager.getRunescapeBoldFont());
-		button.setForeground(listed ? ColorScheme.PROGRESS_ERROR_COLOR : ColorScheme.PROGRESS_COMPLETE_COLOR);
+		button.setForeground(listed ? ColorScheme.PROGRESS_ERROR_COLOR
+			: blocked ? ColorScheme.MEDIUM_GRAY_COLOR
+			: ColorScheme.PROGRESS_COMPLETE_COLOR);
 		button.setPreferredSize(new Dimension(24, 0));
 		button.setBorder(EMPTY_BORDER);
 		// Keep the cursor in the search box
 		button.setFocusable(false);
-		button.setToolTipText(listed ? "Remove from this list" : "Add to this list");
-		button.addActionListener(e -> action.run());
+		button.setEnabled(!blocked);
+		button.setToolTipText(blocked ? tooltip : listed ? "Remove from this list" : "Add to this list");
+		if (!blocked)
+		{
+			button.addActionListener(e -> action.run());
+		}
 		east.add(button, BorderLayout.EAST);
 		row.add(east, BorderLayout.EAST);
 
-		if (!listed)
+		if (!listed && !blocked)
 		{
 			// Adding is easy to undo, so the whole row works like the button
 			row.addMouseListener(new MouseAdapter()
@@ -618,18 +638,39 @@ class EditorView extends JPanel
 		return row;
 	}
 
-	private static String buildRowTooltip(String name, boolean valuable, long value,
+	private String buildRowTooltip(String name, boolean listed, boolean valuable, long value,
 		LeftClickTracker.OverrideInfo override)
 	{
-		if (override == null)
+		String overrideText = null;
+		if (override != null)
+		{
+			String source = override.getSource() == LeftClickTracker.Source.MENU_ENTRY_SWAPPER
+				? "Menu Entry Swapper"
+				: "another plugin";
+			overrideText = "Overridden to " + override.getOption() + " by " + source;
+		}
+
+		if (valuable && !listed)
+		{
+			String valueLine = name + " is worth " + QuantityFormatter.formatNumber(value) + " gp";
+			String blockedLine = "Cannot be added: at or above the "
+				+ QuantityFormatter.formatNumber(itemLookup.getValueThreshold()) + " gp value threshold";
+			StringBuilder html = new StringBuilder("<html>")
+				.append(DropListsPanel.escape(valueLine))
+				.append("<br>")
+				.append(DropListsPanel.escape(blockedLine));
+			if (overrideText != null)
+			{
+				html.append("<br>").append(DropListsPanel.escape(overrideText));
+			}
+			return html.append("</html>").toString();
+		}
+
+		if (overrideText == null)
 		{
 			return valuable ? name + " is worth " + QuantityFormatter.formatNumber(value) + " gp" : name;
 		}
 
-		String source = override.getSource() == LeftClickTracker.Source.MENU_ENTRY_SWAPPER
-			? "Menu Entry Swapper"
-			: "another plugin";
-		String overrideText = "Overridden to " + override.getOption() + " by " + source;
 		if (valuable)
 		{
 			return "<html>" + DropListsPanel.escape(name + " is worth " + QuantityFormatter.formatNumber(value) + " gp")
@@ -642,23 +683,5 @@ class EditorView extends JPanel
 	{
 		AWTEvent event = EventQueue.getCurrentEvent();
 		return event instanceof MouseEvent && ((MouseEvent) event).getClickCount() > 1;
-	}
-
-	private static List<String> splitNames(String text)
-	{
-		if (text.isEmpty())
-		{
-			return List.of();
-		}
-		List<String> names = new ArrayList<>();
-		for (String token : text.split(","))
-		{
-			String name = token.trim();
-			if (!name.isEmpty())
-			{
-				names.add(name);
-			}
-		}
-		return names;
 	}
 }

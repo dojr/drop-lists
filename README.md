@@ -27,7 +27,7 @@ Items outlined in red are valuable, or have their left-click overridden by anoth
 
 <img width="225" alt="A list being edited, with an overridden item and a valuable item outlined in red" src="docs/images/editor.png" />
 
-Right-click a list to delete it, or to copy and share the JSON. Use import to create a list directly from the clipboard. Drag lists to reorder them.
+Right-click a list to delete it, or to copy and share the JSON. Use import to create a list from copied JSON or a comma-separated list of item names. Drag lists to reorder them.
 
 The checkbox next to the **Drop Lists** title turns all lists off, and back on again as they were.
 
@@ -36,7 +36,7 @@ Hold Shift and right-click an inventory item to add it to or remove it from any 
 ## Settings
 
 - **Highlight items** outlines the inventory items that a left-click drops.
-- **Value warning** marks items worth at least this much: red in the list, and with **Valuable color** in the inventory, where the whole stack counts.
+- **Value warning** blocks adding items worth at least this much (marked red in search with a tooltip explaining why) and marks already-listed items in red, and with **Valuable color** in the inventory, where the whole stack counts.
 - **Hold Shift for list menu** can be turned off to always show the **Drop lists** menu on inventory items.
 - **Toggle all lists** is a hotkey for turning all lists off and back on.
 
