@@ -35,6 +35,7 @@ class DropListsPanel extends PluginPanel
 
 	private final DropListManager dropListManager;
 	private final ItemLookup itemLookup;
+	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
 
 	private final JPanel contentPanel = new JPanel(new BorderLayout());
@@ -48,11 +49,13 @@ class DropListsPanel extends PluginPanel
 	private volatile String selectedListId;
 
 	@Inject
-	DropListsPanel(DropListManager dropListManager, ItemLookup itemLookup, ItemManager itemManager)
+	DropListsPanel(DropListManager dropListManager, ItemLookup itemLookup, LeftClickTracker leftClickTracker,
+		ItemManager itemManager)
 	{
 		super(false);
 		this.dropListManager = dropListManager;
 		this.itemLookup = itemLookup;
+		this.leftClickTracker = leftClickTracker;
 		this.itemManager = itemManager;
 
 		setLayout(new BorderLayout());
@@ -119,7 +122,7 @@ class DropListsPanel extends PluginPanel
 		clearStatus();
 		editor = null;
 		selectedListId = null;
-		listsView = new ListsView(this, dropListManager);
+		listsView = new ListsView(this, dropListManager, new LeftClicksView(leftClickTracker, itemManager));
 		show(listsView);
 	}
 
@@ -144,10 +147,20 @@ class DropListsPanel extends PluginPanel
 		if (editor == null)
 		{
 			listsView.refresh();
+			listsView.refreshLeftClicks();
 		}
 		else
 		{
 			editor.refreshToggle();
+		}
+	}
+
+	/** Must be called when the left-click of items may have changed other than through the lists. */
+	void refreshLeftClicks()
+	{
+		if (editor == null)
+		{
+			listsView.refreshLeftClicks();
 		}
 	}
 
@@ -216,6 +229,7 @@ class DropListsPanel extends PluginPanel
 		if (editor == null)
 		{
 			listsView.refresh();
+			listsView.refreshLeftClicks();
 		}
 		else if (listId.equals(selectedListId))
 		{

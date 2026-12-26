@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.Menu;
@@ -26,6 +27,7 @@ class MenuEntrySwapService
 	// Written on the Swing EDT (via applyActiveItems/clearAll) and read on the
 	// client thread every tick in onPostMenuSort. Swapped atomically as an
 	// immutable snapshot so reads never need to lock.
+	@Getter
 	private volatile Set<Integer> activeItemIds = Collections.emptySet();
 
 	void applyActiveItems(Set<Integer> itemIds)

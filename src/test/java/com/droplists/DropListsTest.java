@@ -31,6 +31,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
@@ -54,12 +55,18 @@ import net.runelite.client.config.ConfigProfile;
 import net.runelite.client.config.Keybind;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyListener;
 import net.runelite.client.input.KeyManager;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginManager;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
+import net.runelite.client.ui.DynamicGridLayout;
+import net.runelite.client.ui.components.materialtabs.MaterialTab;
+import net.runelite.client.ui.components.materialtabs.MaterialTabGroup;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.AsyncBufferedImage;
 import net.runelite.http.api.item.ItemPrice;
@@ -174,6 +181,7 @@ public class DropListsTest
 	private final Client client = mock(Client.class);
 	private final ItemManager itemManager = mock(ItemManager.class);
 	private final ConfigManager configManager = mock(ConfigManager.class);
+	private final PluginManager pluginManager = mock(PluginManager.class);
 	private final KeyManager keyManager = mock(KeyManager.class);
 	private final DropListsConfig pluginConfig = spy(new FakeConfig());
 
@@ -202,9 +210,12 @@ public class DropListsTest
 		when(itemManager.getItemComposition(anyInt())).thenAnswer(i ->
 		{
 			ItemComposition composition = mock(ItemComposition.class);
-			when(composition.getName()).thenReturn(getItemName(i.getArgument(0)));
-			when(composition.getInventoryActions()).thenReturn(new String[]{null, null, null, null,
-				i.<Integer>getArgument(0) == UNDROPPABLE ? "Destroy" : "Drop"});
+			int itemId = i.getArgument(0);
+			when(composition.getId()).thenReturn(itemId);
+			when(composition.getName()).thenReturn(getItemName(itemId));
+			when(composition.getInventoryActions()).thenReturn(new String[]{null,
+				itemId == DRAGON_DAGGER || itemId == DRAGON_DAGGER_PP ? "Wield" : null, null, null,
+				itemId == UNDROPPABLE ? "Destroy" : "Drop"});
 			return composition;
 		});
 		when(itemManager.search(anyString())).thenAnswer(i ->
@@ -224,6 +235,7 @@ public class DropListsTest
 			binder.bind(ItemManager.class).toInstance(itemManager);
 			binder.bind(ConfigManager.class).toInstance(configManager);
 			binder.bind(DropListsConfig.class).toInstance(pluginConfig);
+			binder.bind(PluginManager.class).toInstance(pluginManager);
 			binder.bind(KeyManager.class).toInstance(keyManager);
 			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
 			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
@@ -846,6 +858,71 @@ public class DropListsTest
 	}
 
 	@Test
+	public void leftClicksTabListsChangesFromSettings() throws Exception
+	{
+		Plugin swapper = mock(Plugin.class);
+		when(swapper.getName()).thenReturn("Menu Entry Swapper");
+		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
+		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
+		when(configManager.getConfigurationKeys("menuentryswapper.item_"))
+			.thenReturn(List.of("menuentryswapper.item_" + COPPER_ORE, "menuentryswapper.item_" + DRAGON_DAGGER));
+		config.put("item_" + COPPER_ORE, "4");
+		config.put("item_" + DRAGON_DAGGER, "-1");
+		startPlugin();
+		DropList list = createList("Junk", IRON_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
+
+		openLeftClicksTab();
+		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop",
+			"Menu Entry Swapper", "Copper ore: Use -> Drop", "Dragon dagger: Wield -> Use, not Drop"), leftClicks());
+
+		// Updates when lists are turned off
+		onEdt(() -> panel.setPaused(true));
+		settle();
+		assertEquals(List.of("Menu Entry Swapper", "Copper ore: Use -> Drop", "Dragon dagger: Wield -> Use"), leftClicks());
+
+		when(pluginManager.isPluginActive(swapper)).thenReturn(false);
+		onEdt(() -> panel.setPaused(false));
+		settle();
+		assertEquals(List.of("Drop Lists", "Dragon dagger(p++): Wield -> Drop", "Iron ore: Use -> Drop"), leftClicks());
+		assertEquals(3, list.getItemIds().size());
+	}
+
+	@Test
+	public void leftClicksTabRecordsOtherPluginsWhileHovering() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		createList("Junk", IRON_ORE);
+		openLeftClicksTab();
+
+		hover(COPPER_ORE, "Use");
+		hover(IRON_ORE, "Drop");
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop"), leftClicks());
+
+		// Shift changes the click for that moment only
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		hover(DRAGON_DAGGER, "Drop");
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(false);
+		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop"), leftClicks());
+
+		hover(DRAGON_DAGGER, "<col=ff9040>Sharpen");
+		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop", "Other plugins", "Dragon dagger: Wield -> Sharpen"),
+			leftClicks());
+
+		// Something stops the item from being dropped
+		hover(IRON_ORE, "Use");
+		assertEquals(List.of("Other plugins", "Dragon dagger: Wield -> Sharpen", "Iron ore: Stays Use, not Drop"),
+			leftClicks());
+
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Other plugins", "Iron ore: Stays Use, not Drop"), leftClicks());
+
+		plugin.onPluginChanged(new PluginChanged(mock(Plugin.class), false));
+		settle();
+		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop"), leftClicks());
+	}
+
+	@Test
 	public void importReportsBadDataAndIgnoresBadItems() throws Exception
 	{
 		for (String bad : Arrays.asList(null, "", "hello", "{}", "[1]"))
@@ -1057,6 +1134,55 @@ public class DropListsTest
 	private static void onEdt(Runnable r) throws Exception
 	{
 		SwingUtilities.invokeAndWait(r);
+	}
+
+	private void openLeftClicksTab() throws Exception
+	{
+		onEdt(() ->
+		{
+			MaterialTab tab = find(panel, MaterialTab.class, t -> t.getText().equals("Left-clicks"));
+			((MaterialTabGroup) tab.getParent()).select(tab);
+		});
+		settle();
+	}
+
+	/** The headings and rows on the left-clicks tab. */
+	private List<String> leftClicks() throws Exception
+	{
+		List<String> texts = new ArrayList<>();
+		onEdt(() ->
+		{
+			LeftClicksView view = find(panel, LeftClicksView.class, v -> true);
+			Container rows = (Container) find(view, JPanel.class, p -> p.getLayout() instanceof DynamicGridLayout);
+			for (Component row : rows.getComponents())
+			{
+				if (row instanceof JLabel)
+				{
+					texts.add(((JLabel) row).getText());
+					continue;
+				}
+				List<JLabel> labels = new ArrayList<>();
+				find((Container) row, JLabel.class, label -> !labels.add(label));
+				texts.add(labels.get(0).getText() + ": " + labels.get(1).getText());
+			}
+		});
+		return texts;
+	}
+
+	/** Moves the mouse over an inventory item after other plugins gave it this left-click option. */
+	private void hover(int itemId, String option) throws Exception
+	{
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(itemId);
+		MenuEntry entry = mock(MenuEntry.class);
+		when(entry.getOption()).thenReturn(option);
+		when(entry.getWidget()).thenReturn(widget);
+		Menu menu = mock(Menu.class);
+		when(menu.getMenuEntries()).thenReturn(new MenuEntry[]{mock(MenuEntry.class), entry});
+		when(client.getMenu()).thenReturn(menu);
+		injector.getInstance(LeftClickTracker.class).onPostMenuSort(new PostMenuSort());
+		settle();
 	}
 
 	private DropListsPlugin startPlugin() throws Exception

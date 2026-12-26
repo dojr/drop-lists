@@ -22,6 +22,7 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
@@ -68,6 +69,9 @@ public class DropListsPlugin extends Plugin
 	private MenuEntrySwapService menuEntrySwapService;
 
 	@Inject
+	private LeftClickTracker leftClickTracker;
+
+	@Inject
 	private OverlayManager overlayManager;
 
 	@Inject
@@ -89,9 +93,11 @@ public class DropListsPlugin extends Plugin
 	protected void startUp()
 	{
 		eventBus.register(menuEntrySwapService);
+		eventBus.register(leftClickTracker);
 		dropListManager.load();
 
 		panel = injector.getInstance(DropListsPanel.class);
+		leftClickTracker.setChangeListener(() -> SwingUtilities.invokeLater(panel::refreshLeftClicks));
 
 		final BufferedImage icon = ImageUtil.loadImageResource(DropListsPlugin.class, "icon.png");
 		navButton = NavigationButton.builder()
@@ -114,6 +120,7 @@ public class DropListsPlugin extends Plugin
 		overlayManager.remove(overlay);
 		clientToolbar.removeNavigation(navButton);
 		dropListManager.shutdown();
+		eventBus.unregister(leftClickTracker);
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");
 	}
@@ -141,6 +148,7 @@ public class DropListsPlugin extends Plugin
 	@Subscribe
 	public void onProfileChanged(ProfileChanged event)
 	{
+		leftClickTracker.clear();
 		// The lists and the panel belong to the Swing EDT
 		SwingUtilities.invokeLater(() ->
 		{
@@ -157,6 +165,17 @@ public class DropListsPlugin extends Plugin
 		{
 			SwingUtilities.invokeLater(panel::refreshPaused);
 		}
+		else if (event.getGroup().equals(LeftClickTracker.SWAPPER_CONFIG_GROUP))
+		{
+			SwingUtilities.invokeLater(panel::refreshLeftClicks);
+		}
+	}
+
+	@Subscribe
+	public void onPluginChanged(PluginChanged event)
+	{
+		leftClickTracker.clear();
+		SwingUtilities.invokeLater(panel::refreshLeftClicks);
 	}
 
 	@Subscribe

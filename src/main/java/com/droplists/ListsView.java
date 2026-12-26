@@ -25,12 +25,15 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.SwingConstants;
 import javax.swing.border.EmptyBorder;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.components.DragAndDropReorderPane;
 import net.runelite.client.ui.components.MouseDragEventForwarder;
+import net.runelite.client.ui.components.materialtabs.MaterialTab;
+import net.runelite.client.ui.components.materialtabs.MaterialTabGroup;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
 import net.runelite.client.util.SwingUtil;
@@ -46,26 +49,61 @@ class ListsView extends JPanel
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
+	private final LeftClicksView leftClicksView;
+	private final MaterialTab leftClicksTab;
 	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
 	private final JLabel title = new JLabel();
 	private final JCheckBox allBox;
 	private final JLabel emptyLabel = DropListsPanel.createSmallLabel("No lists yet. Create one to get started.");
 
-	ListsView(DropListsPanel panel, DropListManager dropListManager)
+	ListsView(DropListsPanel panel, DropListManager dropListManager, LeftClicksView leftClicksView)
 	{
 		super(new BorderLayout(0, 8));
 		this.panel = panel;
 		this.dropListManager = dropListManager;
+		this.leftClicksView = leftClicksView;
 		setOpaque(false);
 
 		allBox = DropListsPanel.createCheckBox(true, "<html>Turn all lists off, and back on again as they were.<br>"
 			+ "You can set a hotkey for this in the plugin's settings.</html>", on -> panel.setPaused(!on));
 
-		add(buildHeader(), BorderLayout.NORTH);
-		add(buildLists(), BorderLayout.CENTER);
+		JPanel lists = new JPanel(new BorderLayout(0, 8));
+		lists.setOpaque(false);
+		lists.add(buildActions(), BorderLayout.NORTH);
+		lists.add(buildLists(), BorderLayout.CENTER);
+
+		JPanel display = new JPanel();
+		display.setOpaque(false);
+		MaterialTabGroup tabs = new MaterialTabGroup(display);
+		tabs.setLayout(new GridLayout(1, 2));
+		MaterialTab listsTab = createTab("Lists", tabs, lists);
+		leftClicksTab = createTab("Left-clicks", tabs, leftClicksView);
+		leftClicksTab.setToolTipText("Every item whose left-click was changed, by any plugin");
+		leftClicksTab.setOnSelectEvent(() ->
+		{
+			leftClicksView.refresh();
+			return true;
+		});
+		tabs.select(listsTab);
+
+		JPanel header = new JPanel(new BorderLayout(0, 4));
+		header.setOpaque(false);
+		header.add(buildTitle(), BorderLayout.NORTH);
+		header.add(tabs, BorderLayout.SOUTH);
+
+		add(header, BorderLayout.NORTH);
+		add(display, BorderLayout.CENTER);
 	}
 
-	private JPanel buildHeader()
+	private static MaterialTab createTab(String name, MaterialTabGroup tabs, JPanel content)
+	{
+		MaterialTab tab = new MaterialTab(name, tabs, content);
+		tab.setHorizontalAlignment(SwingConstants.CENTER);
+		tabs.addTab(tab);
+		return tab;
+	}
+
+	private JPanel buildTitle()
 	{
 		BufferedImage githubIcon = ImageUtil.loadImageResource(ListsView.class, "github.png");
 		JButton githubButton = new JButton(new ImageIcon(ImageUtil.alphaOffset(githubIcon, 0.6f)));
@@ -80,7 +118,11 @@ class ListsView extends JPanel
 		titleRow.add(allBox, BorderLayout.WEST);
 		titleRow.add(title, BorderLayout.CENTER);
 		titleRow.add(githubButton, BorderLayout.EAST);
+		return titleRow;
+	}
 
+	private JPanel buildActions()
+	{
 		JButton newListButton = new JButton("New list");
 		newListButton.addActionListener(e -> panel.createList());
 
@@ -98,12 +140,7 @@ class ListsView extends JPanel
 		actions.setOpaque(false);
 		actions.add(buttons, BorderLayout.CENTER);
 		actions.add(panel.getStatus(), BorderLayout.SOUTH);
-
-		JPanel header = new JPanel(new BorderLayout(0, 8));
-		header.setOpaque(false);
-		header.add(titleRow, BorderLayout.NORTH);
-		header.add(actions, BorderLayout.SOUTH);
-		return header;
+		return actions;
 	}
 
 	private JScrollPane buildLists()
@@ -141,6 +178,14 @@ class ListsView extends JPanel
 		emptyLabel.setVisible(dropListManager.getLists().isEmpty());
 		rows.revalidate();
 		rows.repaint();
+	}
+
+	void refreshLeftClicks()
+	{
+		if (leftClicksTab.isSelected())
+		{
+			leftClicksView.refresh();
+		}
 	}
 
 	private JPanel buildRow(DropList list)
