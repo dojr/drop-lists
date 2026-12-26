@@ -2,8 +2,10 @@ package com.droplists;
 
 import java.awt.AWTEvent;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.EventQueue;
+import java.awt.Insets;
 import java.awt.Point;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -31,6 +33,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
+import javax.swing.border.LineBorder;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
@@ -48,7 +51,16 @@ class EditorView extends JPanel
 	private static final int MAX_ITEMS_ADDED_AT_ONCE = 100;
 	private static final int MAX_REPORTED_NAMES = 5;
 	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
-	private static final Border WARNING_BORDER = BorderFactory.createLineBorder(ColorScheme.PROGRESS_ERROR_COLOR, 1);
+	private static final Border WARNING_BORDER = new LineBorder(ColorScheme.PROGRESS_ERROR_COLOR)
+	{
+		@Override
+		public Insets getBorderInsets(Component c, Insets insets)
+		{
+			// Keeps the row the same size and in line with the others
+			insets.set(0, 0, 0, 0);
+			return insets;
+		}
+	};
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
@@ -101,8 +113,9 @@ class EditorView extends JPanel
 
 		refreshToggle();
 		showRows();
-		loadItems();
+		// Before the items, so that these are drawn only once
 		refreshOverrides();
+		loadItems();
 	}
 
 	void focusName()
@@ -125,7 +138,11 @@ class EditorView extends JPanel
 		backButton.addActionListener(e -> panel.closeEditor());
 
 		JCheckBox enabledBox = DropListsPanel.createCheckBox(list.isEnabled(), "Toggle left-click drop on/off",
-			enabled -> dropListManager.setListEnabled(listId, enabled));
+			enabled ->
+			{
+				dropListManager.setListEnabled(listId, enabled);
+				refreshOverrides();
+			});
 
 		JPanel toggle = new JPanel(new BorderLayout(4, 0));
 		toggle.setOpaque(false);
@@ -156,7 +173,7 @@ class EditorView extends JPanel
 	{
 		leftClickTracker.getOverrides(loaded ->
 		{
-			if (!panel.isOpen(this))
+			if (!panel.isOpen(this) || loaded.equals(overrides))
 			{
 				return;
 			}
@@ -217,9 +234,13 @@ class EditorView extends JPanel
 		final List<Integer> itemIds = getItemIds();
 		itemLookup.describe(itemIds, items ->
 		{
-			if (!panel.isOpen(this) || !getItemIds().equals(itemIds))
+			if (!panel.isOpen(this))
 			{
-				// Closed, or changed again and about to be loaded again
+				return;
+			}
+			if (!getItemIds().equals(itemIds))
+			{
+				loadItems();
 				return;
 			}
 

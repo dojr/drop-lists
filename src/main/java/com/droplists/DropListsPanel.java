@@ -180,6 +180,7 @@ class DropListsPanel extends PluginPanel
 		else
 		{
 			editor.refreshToggle();
+			editor.refreshOverrides();
 		}
 	}
 

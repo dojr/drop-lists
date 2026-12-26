@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import javax.swing.SwingUtilities;
+import lombok.EqualsAndHashCode;
 import lombok.Setter;
 import lombok.Value;
 import net.runelite.api.Client;
@@ -57,6 +58,7 @@ class LeftClickTracker
 	}
 
 	/** Snapshot of active left-click overrides (MES or other plugins) for O(1) EDT lookups. */
+	@EqualsAndHashCode
 	static final class Overrides
 	{
 		static final Overrides EMPTY = new Overrides(Collections.emptyMap(), Collections.emptyMap());
@@ -140,6 +142,12 @@ class LeftClickTracker
 	void invalidateSwapperConfig()
 	{
 		swapperLeftClickEnabled = null;
+	}
+
+	/** Must be called on the client thread when item definitions may have changed. */
+	void clearItems()
+	{
+		itemMetaCache.clear();
 	}
 
 	/** Forgets what was seen, as it may no longer be true. Safe to call from any thread. */
@@ -249,7 +257,7 @@ class LeftClickTracker
 		if (meta == null)
 		{
 			ItemComposition item = itemManager.getItemComposition(itemId);
-			meta = new ItemMeta(item.getId(), item.getName(), getOriginalOption(item),
+			meta = new ItemMeta(item.getId(), item.getMembersName(), getOriginalOption(item),
 				DropListsOverlay.hasDropAction(item.getInventoryActions()));
 			itemMetaCache.put(itemId, meta);
 		}
@@ -566,7 +574,7 @@ class LeftClickTracker
 						&& mappedDropListItems != null
 						&& mappedDropListItems.contains(itemId);
 					ItemMeta meta = itemMetaCache.computeIfAbsent(itemId,
-						id -> new ItemMeta(item.getId(), item.getName(), getOriginalOption(item),
+						id -> new ItemMeta(item.getId(), item.getMembersName(), getOriginalOption(item),
 							DropListsOverlay.hasDropAction(item.getInventoryActions())));
 					clicks.add(createClick(ChangedClick.Source.MENU_ENTRY_SWAPPER, meta, option, overridesDrop));
 				}

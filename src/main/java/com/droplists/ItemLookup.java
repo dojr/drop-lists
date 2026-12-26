@@ -352,7 +352,7 @@ class ItemLookup
 					}
 
 					int itemId = itemManager.canonicalize(item.getId());
-					String name = itemManager.getItemComposition(itemId).getName();
+					String name = itemManager.getItemComposition(itemId).getMembersName();
 					if (name != null && wanted.contains(name))
 					{
 						better.computeIfAbsent(name, n -> new TreeSet<>()).add(itemId);
@@ -382,7 +382,7 @@ class ItemLookup
 			for (int itemId : itemIds)
 			{
 				ItemComposition composition = itemManager.getItemComposition(itemId);
-				String name = composition.getName();
+				String name = composition.getMembersName();
 				items.add(new ListedItem(itemId, name == null || name.equals("null") ? "Unknown item " + itemId : name,
 					getItemValue(composition), DropListsOverlay.hasDropAction(composition.getInventoryActions())));
 			}

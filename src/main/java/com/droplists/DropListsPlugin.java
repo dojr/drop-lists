@@ -14,6 +14,7 @@ import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
@@ -81,7 +82,7 @@ public class DropListsPlugin extends Plugin
 	@Inject
 	private ItemNames itemNames;
 
-	@com.google.inject.Inject(optional = true)
+	@Inject
 	private ScheduledExecutorService executor;
 
 	private DropListsPanel panel;
@@ -117,10 +118,7 @@ public class DropListsPlugin extends Plugin
 		clientToolbar.addNavigation(navButton);
 		overlayManager.add(overlay);
 		keyManager.registerKeyListener(toggleHotkey);
-		if (executor != null)
-		{
-			executor.execute(itemNames::preload);
-		}
+		executor.execute(itemNames::preload);
 		log.debug("Drop Lists started");
 	}
 
@@ -132,9 +130,9 @@ public class DropListsPlugin extends Plugin
 		clientThread.invoke(overlay::clearCache);
 		clientToolbar.removeNavigation(navButton);
 		navButton = null;
+		leftClickTracker.setChangeListener(() -> {});
 		panel = null;
 		dropListManager.shutdown();
-		leftClickTracker.setChangeListener(() -> {});
 		leftClickTracker.clear();
 		eventBus.unregister(leftClickTracker);
 		eventBus.unregister(menuEntrySwapService);
@@ -202,6 +200,17 @@ public class DropListsPlugin extends Plugin
 	{
 		leftClickTracker.clear();
 		SwingUtilities.invokeLater(panel::refreshLeftClicks);
+	}
+
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged event)
+	{
+		// Members items lose their options on free worlds
+		if (event.getGameState() == GameState.LOGGED_IN)
+		{
+			overlay.clearCache();
+			leftClickTracker.clearItems();
+		}
 	}
 
 	@Subscribe

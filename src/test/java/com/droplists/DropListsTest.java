@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -43,6 +44,7 @@ import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.PostMenuSort;
 import net.runelite.api.gameval.InterfaceID;
@@ -185,6 +187,7 @@ public class DropListsTest
 	private final KeyManager keyManager = mock(KeyManager.class);
 	private final DropListsConfig pluginConfig = spy(new FakeConfig());
 
+	private boolean freeWorld;
 	private Injector injector;
 	private DropListManager manager;
 	private DropListsPanel panel;
@@ -212,9 +215,11 @@ public class DropListsTest
 			ItemComposition composition = mock(ItemComposition.class);
 			int itemId = i.getArgument(0);
 			when(composition.getId()).thenReturn(itemId);
-			when(composition.getName()).thenReturn(getItemName(itemId));
+			boolean members = itemId == DRAGON_DAGGER || itemId == DRAGON_DAGGER_PP;
+			when(composition.getName()).thenReturn(getItemName(itemId) + (members && freeWorld ? " (Members)" : ""));
+			when(composition.getMembersName()).thenReturn(getItemName(itemId));
 			when(composition.getInventoryActions()).thenReturn(new String[]{null,
-				itemId == DRAGON_DAGGER || itemId == DRAGON_DAGGER_PP ? "Wield" : null, null, null,
+				members && !freeWorld ? "Wield" : null, null, null,
 				itemId == UNDROPPABLE ? "Destroy" : "Drop"});
 			return composition;
 		});
@@ -239,6 +244,7 @@ public class DropListsTest
 			binder.bind(KeyManager.class).toInstance(keyManager);
 			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
 			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
+			binder.bind(ScheduledExecutorService.class).toInstance(mock(ScheduledExecutorService.class));
 			binder.bind(EventBus.class).toInstance(mock(EventBus.class));
 			binder.bind(Gson.class).toInstance(new Gson());
 			// Share the panel between the plugin and the test
@@ -1031,6 +1037,75 @@ public class DropListsTest
 		assertNull(findItemRow("Iron ore").getBorder());
 	}
 
+	@Test
+	public void changingWorldTypeUpdatesWhatItemsCanDo() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		createList("Junk", IRON_ORE);
+		openLeftClicksTab();
+
+		// Free worlds take away the options of members items
+		freeWorld = true;
+		hover(DRAGON_DAGGER, "Use");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+
+		freeWorld = false;
+		logIn(plugin);
+		hover(IRON_ORE, "Drop");
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+	}
+
+	@Test
+	public void namesOfMembersItemsAreTheSameOnFreeWorlds() throws Exception
+	{
+		freeWorld = true;
+		createList("Junk", DRAGON_DAGGER);
+		openEditor("Junk");
+		settle();
+		assertEquals(List.of("Dragon dagger"), rows());
+	}
+
+	@Test
+	public void overriddenItemsAreNoLongerMarkedOnceTheListIsOff() throws Exception
+	{
+		startPlugin();
+		createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		hover(IRON_ORE, "Use");
+		assertNotNull(findItemRow("Iron ore").getBorder());
+
+		onEdt(() -> panel.setPaused(true));
+		settle();
+		assertNull(findItemRow("Iron ore").getBorder());
+
+		onEdt(() -> panel.setPaused(false));
+		settle();
+		assertNotNull(findItemRow("Iron ore").getBorder());
+
+		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
+		settle();
+		assertNull(findItemRow("Iron ore").getBorder());
+	}
+
+	@Test
+	public void quickChangesDoNotHideItems() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+
+		// Two items are added before the first is loaded, and one removed before the reload that causes
+		onEdt(() -> panel.updateItems(list.getId(), List.of(), List.of(COPPER_ORE)));
+		onEdt(() -> panel.updateItems(list.getId(), List.of(), List.of(TIN_ORE)));
+		clientThread.runFrame();
+		onEdt(() -> {});
+		onEdt(() -> panel.updateItems(list.getId(), List.of(IRON_ORE), List.of()));
+		settle();
+		assertEquals(List.of("Copper ore", "Tin ore"), rows());
+	}
+
 	private JPanel findItemRow(String name) throws Exception
 	{
 		JPanel[] found = new JPanel[1];
@@ -1314,6 +1389,14 @@ public class DropListsTest
 		when(menu.getMenuEntries()).thenReturn(new MenuEntry[]{mock(MenuEntry.class), entry});
 		when(client.getMenu()).thenReturn(menu);
 		injector.getInstance(LeftClickTracker.class).onPostMenuSort(new PostMenuSort());
+		settle();
+	}
+
+	private void logIn(DropListsPlugin plugin) throws Exception
+	{
+		GameStateChanged event = new GameStateChanged();
+		event.setGameState(GameState.LOGGED_IN);
+		plugin.onGameStateChanged(event);
 		settle();
 	}
 
