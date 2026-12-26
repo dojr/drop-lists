@@ -342,12 +342,19 @@ class DropListsPanel extends PluginPanel
 		label.setText(name);
 		label.setForeground(Color.WHITE);
 		Font font = label.getFont();
-		if (font != cachedLabelFont || cachedLabelSize == null)
+		if (font != null)
 		{
-			cachedLabelFont = font;
-			cachedLabelSize = new Dimension(0, label.getFontMetrics(font).getHeight());
+			if (font != cachedLabelFont || cachedLabelSize == null)
+			{
+				cachedLabelFont = font;
+				cachedLabelSize = new Dimension(0, label.getFontMetrics(font).getHeight());
+			}
+			label.setPreferredSize(cachedLabelSize);
 		}
-		label.setPreferredSize(cachedLabelSize);
+		else
+		{
+			label.setPreferredSize(new Dimension(0, label.getPreferredSize().height));
+		}
 		return label;
 	}
 

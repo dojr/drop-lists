@@ -132,6 +132,8 @@ public class DropListsPlugin extends Plugin
 		clientThread.invoke(overlay::clearCache);
 		clientToolbar.removeNavigation(navButton);
 		dropListManager.shutdown();
+		leftClickTracker.setChangeListener(() -> {});
+		leftClickTracker.clear();
 		eventBus.unregister(leftClickTracker);
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");

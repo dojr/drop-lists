@@ -125,7 +125,7 @@ class DropListsOverlay extends WidgetItemOverlay
 		{
 			int tick = inFrameRender ? frameTick : client.getTickCount();
 			long unitValue;
-			if (tick > 0 && info.priceTick >= 0 && tick - info.priceTick < PRICE_CACHE_TICKS)
+			if (tick > 0 && info.priceTick >= 0 && tick >= info.priceTick && tick - info.priceTick < PRICE_CACHE_TICKS)
 			{
 				unitValue = info.unitValue;
 			}

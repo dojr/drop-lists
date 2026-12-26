@@ -194,6 +194,7 @@ class LeftClickTracker
 			case ITEM_FOURTH_OPTION:
 			case ITEM_FIFTH_OPTION:
 			case ITEM_USE:
+			case EXAMINE_ITEM:
 			case RUNELITE:
 			case RUNELITE_WIDGET:
 			case RUNELITE_HIGH_PRIORITY:
@@ -298,7 +299,15 @@ class LeftClickTracker
 
 	private static String resolveSwapperOption(ItemComposition item, String config)
 	{
-		int number = Integer.parseInt(config);
+		int number;
+		try
+		{
+			number = Integer.parseInt(config);
+		}
+		catch (NumberFormatException ex)
+		{
+			return null;
+		}
 		if (number == -1)
 		{
 			return USE;
@@ -368,7 +377,15 @@ class LeftClickTracker
 				swapperConfigs = new HashMap<>(keys.size() * 4 / 3 + 1);
 				for (String key : keys)
 				{
-					int itemId = Integer.parseInt(key.substring(prefix.length()));
+					int itemId;
+					try
+					{
+						itemId = Integer.parseInt(key.substring(prefix.length()));
+					}
+					catch (NumberFormatException ex)
+					{
+						continue;
+					}
 					String cfg = configManager.getConfiguration(SWAPPER_CONFIG_GROUP, SWAPPER_ITEM_PREFIX + itemId);
 					if (cfg != null && !cfg.isEmpty())
 					{
