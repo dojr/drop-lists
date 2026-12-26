@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
+import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -26,6 +27,7 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.SwingConstants;
+import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.ui.ColorScheme;
@@ -46,12 +48,31 @@ class ListsView extends JPanel
 {
 	private static final String GITHUB_URL = "https://github.com/dojr/drop-lists";
 	private static final Color OFF_COLOR = new Color(125, 125, 125);
+	private static final Icon GITHUB_ICON;
+	private static final Icon GITHUB_HOVER_ICON;
+	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
+	private static final Border SCROLL_BORDER = BorderFactory.createEmptyBorder(4, 0, 0, 0);
+	private static final Border ROW_BORDER = new EmptyBorder(0, 0, 4, 0);
+	private static final Border ROW_BUTTON_BORDER = BorderFactory.createCompoundBorder(
+		BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR, 1),
+		new EmptyBorder(4, 6, 4, 6));
+
+	static
+	{
+		BufferedImage githubIcon = ImageUtil.loadImageResource(ListsView.class, "github.png");
+		GITHUB_ICON = new ImageIcon(ImageUtil.alphaOffset(githubIcon, 0.6f));
+		GITHUB_HOVER_ICON = new ImageIcon(githubIcon);
+	}
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
 	private final LeftClicksView leftClicksView;
+	private final MaterialTabGroup tabs;
+	private final MaterialTab listsTab;
 	private final MaterialTab leftClicksTab;
+	private final JPanel actionsPanel = new JPanel(new BorderLayout(0, 4));
 	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
+	private final MouseAdapter dragForwarder = new MouseDragEventForwarder(rows);
 	private final JLabel title = new JLabel();
 	private final JCheckBox allBox;
 	private final JLabel emptyLabel = DropListsPanel.createSmallLabel("No lists yet. Create one to get started.");
@@ -74,9 +95,9 @@ class ListsView extends JPanel
 
 		JPanel display = new JPanel();
 		display.setOpaque(false);
-		MaterialTabGroup tabs = new MaterialTabGroup(display);
+		tabs = new MaterialTabGroup(display);
 		tabs.setLayout(new GridLayout(1, 2));
-		MaterialTab listsTab = createTab("Lists", tabs, lists);
+		listsTab = createTab("Lists", tabs, lists);
 		leftClicksTab = createTab("Left-clicks", tabs, leftClicksView);
 		leftClicksTab.setToolTipText("What changes the left-click of inventory items, in any plugin");
 		leftClicksTab.setOnSelectEvent(() ->
@@ -95,6 +116,25 @@ class ListsView extends JPanel
 		add(display, BorderLayout.CENTER);
 	}
 
+	void attachStatus()
+	{
+		if (panel.getStatus().getParent() != actionsPanel)
+		{
+			actionsPanel.add(panel.getStatus(), BorderLayout.SOUTH);
+			actionsPanel.revalidate();
+		}
+	}
+
+	void selectListsTab()
+	{
+		tabs.select(listsTab);
+	}
+
+	void resetLeftClicks()
+	{
+		leftClicksView.reset();
+	}
+
 	private static MaterialTab createTab(String name, MaterialTabGroup tabs, JPanel content)
 	{
 		MaterialTab tab = new MaterialTab(name, tabs, content);
@@ -105,11 +145,10 @@ class ListsView extends JPanel
 
 	private JPanel buildTitle()
 	{
-		BufferedImage githubIcon = ImageUtil.loadImageResource(ListsView.class, "github.png");
-		JButton githubButton = new JButton(new ImageIcon(ImageUtil.alphaOffset(githubIcon, 0.6f)));
-		githubButton.setRolloverIcon(new ImageIcon(githubIcon));
+		JButton githubButton = new JButton(GITHUB_ICON);
+		githubButton.setRolloverIcon(GITHUB_HOVER_ICON);
 		SwingUtil.removeButtonDecorations(githubButton);
-		githubButton.setBorder(BorderFactory.createEmptyBorder());
+		githubButton.setBorder(EMPTY_BORDER);
 		githubButton.setToolTipText("Open Drop Lists on GitHub");
 		githubButton.addActionListener(e -> LinkBrowser.browse(GITHUB_URL));
 
@@ -136,11 +175,10 @@ class ListsView extends JPanel
 		buttons.add(importButton);
 
 		// BorderLayout leaves no gap while the status is hidden
-		JPanel actions = new JPanel(new BorderLayout(0, 4));
-		actions.setOpaque(false);
-		actions.add(buttons, BorderLayout.CENTER);
-		actions.add(panel.getStatus(), BorderLayout.SOUTH);
-		return actions;
+		actionsPanel.setOpaque(false);
+		actionsPanel.add(buttons, BorderLayout.CENTER);
+		actionsPanel.add(panel.getStatus(), BorderLayout.SOUTH);
+		return actionsPanel;
 	}
 
 	private JScrollPane buildLists()
@@ -160,7 +198,7 @@ class ListsView extends JPanel
 		top.add(north, BorderLayout.NORTH);
 
 		JScrollPane scrollPane = new JScrollPane(top);
-		scrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+		scrollPane.setBorder(SCROLL_BORDER);
 		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 		return scrollPane;
 	}
@@ -202,9 +240,7 @@ class ListsView extends JPanel
 		editButton.setFocusPainted(false);
 		editButton.setContentAreaFilled(false);
 		editButton.setOpaque(false);
-		editButton.setBorder(BorderFactory.createCompoundBorder(
-			BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR, 1),
-			new EmptyBorder(4, 6, 4, 6)));
+		editButton.setBorder(ROW_BUTTON_BORDER);
 		editButton.setToolTipText("Click to edit, drag to reorder, right-click for more");
 		editButton.addActionListener(e -> panel.openEditor(list.getId()));
 		editButton.addMouseListener(new MouseAdapter()
@@ -252,7 +288,7 @@ class ListsView extends JPanel
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setName(list.getId());
 		row.setOpaque(false);
-		row.setBorder(new EmptyBorder(0, 0, 4, 0));
+		row.setBorder(ROW_BORDER);
 		row.setComponentPopupMenu(popupMenu);
 		editButton.setComponentPopupMenu(popupMenu);
 		row.add(enabledBox, BorderLayout.WEST);
@@ -275,9 +311,8 @@ class ListsView extends JPanel
 	/** Lets a row be moved by dragging its button, without that counting as a click. */
 	private void makeDraggable(JPanel row, JButton button)
 	{
-		MouseAdapter forwarder = new MouseDragEventForwarder(rows);
-		button.addMouseListener(forwarder);
-		button.addMouseMotionListener(forwarder);
+		button.addMouseListener(dragForwarder);
+		button.addMouseMotionListener(dragForwarder);
 		button.addMouseMotionListener(new MouseMotionAdapter()
 		{
 			@Override

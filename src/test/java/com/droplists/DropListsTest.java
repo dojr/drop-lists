@@ -646,7 +646,9 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 		assertNotNull(find(panel, JLabel.class, l -> "1.25M gp".equals(l.getText())));
+		assertNotNull(findItemRow("Dragon dagger").getBorder());
 		assertNull(find(panel, JLabel.class, l -> l.getText().startsWith("99")));
+		assertNull(findItemRow("Iron ore").getBorder());
 
 		// Turned off
 		back();
@@ -654,6 +656,7 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 		assertNull(find(panel, JLabel.class, l -> l.getText().endsWith(" gp")));
+		assertNull(findItemRow("Dragon dagger").getBorder());
 	}
 
 	@Test
@@ -984,6 +987,66 @@ public class DropListsTest
 		onEdt(() -> panel.setPaused(true));
 		settle();
 		assertEquals(List.of("No changes found"), leftClicks());
+	}
+
+	@Test
+	public void editorHighlightsOverriddenItemsWithRedOutlineAndTooltip() throws Exception
+	{
+		Plugin swapper = mock(Plugin.class);
+		when(swapper.getName()).thenReturn("Menu Entry Swapper");
+		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
+		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
+		when(configManager.getConfigurationKeys("menuentryswapper.item_"))
+			.thenReturn(List.of("menuentryswapper.item_" + COPPER_ORE, "menuentryswapper.item_" + DRAGON_DAGGER));
+		config.put("item_" + COPPER_ORE, "4");
+		config.put("item_" + DRAGON_DAGGER, "-1");
+		startPlugin();
+
+		createList("Junk", IRON_ORE, COPPER_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
+		openEditor("Junk");
+		settle();
+
+		JPanel daggerRow = findItemRow("Dragon dagger(p++)");
+		assertNotNull(daggerRow.getBorder());
+		assertTrue(daggerRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+
+		// Swapping to Drop is not an override, and unlisted/normal items have no red outline
+		assertNull(findItemRow("Copper ore").getBorder());
+		assertNull(findItemRow("Iron ore").getBorder());
+
+		// Search results also show the red outline and tooltip while adding items
+		search("dragon dagger");
+		JPanel searchRow = findItemRow("Dragon dagger");
+		assertNotNull(searchRow.getBorder());
+		assertTrue(searchRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+
+		// Other-plugin overrides update live while the editor is open
+		search("");
+		hover(IRON_ORE, "Use");
+		JPanel ironRow = findItemRow("Iron ore");
+		assertNotNull(ironRow.getBorder());
+		assertTrue(ironRow.getToolTipText().contains("Overridden to Use by another plugin"));
+
+		hover(IRON_ORE, "Drop");
+		assertNull(findItemRow("Iron ore").getBorder());
+	}
+
+	private JPanel findItemRow(String name) throws Exception
+	{
+		JPanel[] found = new JPanel[1];
+		onEdt(() ->
+		{
+			for (Container row : findRows())
+			{
+				if (find(row, JLabel.class, l -> true).getText().equals(name))
+				{
+					found[0] = (JPanel) row;
+					return;
+				}
+			}
+			throw new AssertionError("No row for " + name);
+		});
+		return found[0];
 	}
 
 	@Test

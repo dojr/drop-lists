@@ -49,11 +49,11 @@ tasks.register('run', JavaExec) {
 
 // Regenerates the bundled item list from the item names documented in RuneLite's ItemID
 tasks.register('updateItemNames') {
-	def sources = configurations.detachedConfiguration(
-		dependencies.create("net.runelite:runelite-api:${runeLiteVersion}:sources@jar"))
 	def output = file('src/main/resources/com/droplists/item_names.tsv')
 
 	doLast {
+		def sources = configurations.detachedConfiguration(
+			dependencies.create("net.runelite:runelite-api:${runeLiteVersion}:sources@jar"))
 		def source = zipTree(sources.singleFile).matching { include 'net/runelite/api/gameval/ItemID.java' }.singleFile.getText('UTF-8')
 		def idsByName = new TreeMap<String, List<String>>()
 		// Noted items and placeholders have no name, so they are left out

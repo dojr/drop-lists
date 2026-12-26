@@ -7,9 +7,11 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -18,9 +20,11 @@ import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.game.ItemManager;
 
+@Slf4j
 @Singleton
 class DropListManager
 {
@@ -59,12 +63,19 @@ class DropListManager
 		String json = configManager.getConfiguration(DropListsConfig.CONFIG_GROUP, DropListsConfig.LISTS_KEY);
 		if (json != null && !json.isEmpty())
 		{
-			List<DropList> loaded = gson.fromJson(json, LIST_TYPE);
-			if (loaded != null)
+			try
 			{
-				lists.addAll(loaded);
-				// Lists imported by older versions can contain nulls
-				lists.forEach(list -> list.setItemIds(cleanItems(list.getItemIds())));
+				List<DropList> loaded = gson.fromJson(json, LIST_TYPE);
+				if (loaded != null)
+				{
+					lists.addAll(loaded);
+					// Lists imported by older versions can contain nulls
+					lists.forEach(list -> list.setItemIds(cleanItems(list.getItemIds())));
+				}
+			}
+			catch (JsonSyntaxException ex)
+			{
+				log.warn("Failed to parse saved drop lists", ex);
 			}
 		}
 
@@ -128,8 +139,10 @@ class DropListManager
 
 	void deleteList(DropList list)
 	{
-		lists.remove(list);
-		save();
+		if (lists.remove(list))
+		{
+			save();
+		}
 	}
 
 	/** Puts a deleted list back in its place. */
@@ -141,8 +154,18 @@ class DropListManager
 
 	void sortLists(List<String> listIds)
 	{
-		lists.sort(Comparator.comparingInt(list -> listIds.indexOf(list.getId())));
-		save();
+		Map<String, Integer> order = new HashMap<>(listIds.size() * 4 / 3 + 1);
+		for (int i = 0; i < listIds.size(); i++)
+		{
+			order.putIfAbsent(listIds.get(i), i);
+		}
+
+		List<DropList> before = new ArrayList<>(lists);
+		lists.sort(Comparator.comparingInt(list -> order.getOrDefault(list.getId(), -1)));
+		if (!lists.equals(before))
+		{
+			save();
+		}
 	}
 
 	void renameList(String listId, String name)
@@ -156,7 +179,7 @@ class DropListManager
 
 	void setListEnabled(String listId, boolean enabled)
 	{
-		findList(listId).ifPresent(list ->
+		findList(listId).filter(list -> list.isEnabled() != enabled).ifPresent(list ->
 		{
 			list.setEnabled(enabled);
 			save();
@@ -205,12 +228,13 @@ class DropListManager
 	/** Applies the lists. Called after every change to them or to whether they are paused. */
 	void publishLists()
 	{
-		List<DropList> copies = new ArrayList<>();
+		boolean paused = isPaused();
+		List<DropList> copies = new ArrayList<>(lists.size());
 		Set<Integer> activeItems = new HashSet<>();
 		for (DropList list : lists)
 		{
 			copies.add(new DropList(list.getId(), list.getName(), List.copyOf(list.getItemIds()), list.isEnabled()));
-			if (list.isEnabled() && !isPaused())
+			if (list.isEnabled() && !paused)
 			{
 				activeItems.addAll(list.getItemIds());
 			}

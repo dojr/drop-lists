@@ -3,6 +3,7 @@ package com.droplists;
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
 import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
@@ -77,6 +78,12 @@ public class DropListsPlugin extends Plugin
 	@Inject
 	private DropListsOverlay overlay;
 
+	@Inject
+	private ItemNames itemNames;
+
+	@com.google.inject.Inject(optional = true)
+	private ScheduledExecutorService executor;
+
 	private DropListsPanel panel;
 	private NavigationButton navButton;
 
@@ -110,6 +117,10 @@ public class DropListsPlugin extends Plugin
 		clientToolbar.addNavigation(navButton);
 		overlayManager.add(overlay);
 		keyManager.registerKeyListener(toggleHotkey);
+		if (executor != null)
+		{
+			executor.execute(itemNames::preload);
+		}
 		log.debug("Drop Lists started");
 	}
 
@@ -118,8 +129,13 @@ public class DropListsPlugin extends Plugin
 	{
 		keyManager.unregisterKeyListener(toggleHotkey);
 		overlayManager.remove(overlay);
+		clientThread.invoke(overlay::clearCache);
 		clientToolbar.removeNavigation(navButton);
+		navButton = null;
+		panel = null;
 		dropListManager.shutdown();
+		leftClickTracker.setChangeListener(() -> {});
+		leftClickTracker.clear();
 		eventBus.unregister(leftClickTracker);
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");
@@ -149,6 +165,7 @@ public class DropListsPlugin extends Plugin
 	public void onProfileChanged(ProfileChanged event)
 	{
 		leftClickTracker.clear();
+		clientThread.invoke(overlay::clearCache);
 		// The lists and the panel belong to the Swing EDT
 		SwingUtilities.invokeLater(() ->
 		{
@@ -161,12 +178,21 @@ public class DropListsPlugin extends Plugin
 	public void onConfigChanged(ConfigChanged event)
 	{
 		// Resetting the plugin's settings turns the lists back on
-		if (event.getGroup().equals(DropListsConfig.CONFIG_GROUP) && event.getKey().equals(DropListsConfig.PAUSED_KEY))
+		if (event.getGroup().equals(DropListsConfig.CONFIG_GROUP))
 		{
-			SwingUtilities.invokeLater(panel::refreshPaused);
+			if (event.getKey().equals(DropListsConfig.PAUSED_KEY))
+			{
+				SwingUtilities.invokeLater(panel::refreshPaused);
+			}
+			else if (event.getKey().equals(DropListsConfig.VALUE_WARNING_KEY))
+			{
+				SwingUtilities.invokeLater(panel::refreshEditorRows);
+			}
 		}
-		else if (event.getGroup().equals(LeftClickTracker.SWAPPER_CONFIG_GROUP))
+		else if (event.getGroup().equals(LeftClickTracker.SWAPPER_CONFIG_GROUP)
+			&& LeftClickTracker.isRelevantSwapperKey(event.getKey()))
 		{
+			leftClickTracker.invalidateSwapperConfig();
 			SwingUtilities.invokeLater(panel::refreshLeftClicks);
 		}
 	}
@@ -192,18 +218,13 @@ public class DropListsPlugin extends Plugin
 		for (int idx = entries.length - 1; idx >= 0; idx--)
 		{
 			MenuEntry entry = entries[idx];
+			if (entry.getIdentifier() != 10 || !"Examine".equals(entry.getOption()))
+			{
+				continue;
+			}
+
 			Widget widget = entry.getWidget();
-			if (widget == null)
-			{
-				continue;
-			}
-
-			if (WidgetUtil.componentToInterface(widget.getId()) != InterfaceID.INVENTORY)
-			{
-				continue;
-			}
-
-			if (!"Examine".equals(entry.getOption()) || entry.getIdentifier() != 10)
+			if (widget == null || WidgetUtil.componentToInterface(widget.getId()) != InterfaceID.INVENTORY)
 			{
 				continue;
 			}
@@ -228,12 +249,22 @@ public class DropListsPlugin extends Plugin
 	{
 		List<DropList> lists = dropListManager.getSnapshot();
 		// While a list is being edited, its entry is right in the menu
-		lists.stream().filter(list -> list.getId().equals(openListId)).findFirst().ifPresent(list ->
-			client.getMenu().createMenuEntry(idx)
-				.setOption(list.getItemIds().contains(itemId) ? "Remove from drop list" : "Add to drop list")
-				.setTarget(target)
-				.setType(MenuAction.RUNELITE)
-				.onClick(e -> toggleItem(list, itemId)));
+		if (openListId != null)
+		{
+			for (DropList list : lists)
+			{
+				if (list.getId().equals(openListId))
+				{
+					boolean listed = list.getItemIds().contains(itemId);
+					client.getMenu().createMenuEntry(idx)
+						.setOption(listed ? "Remove from drop list" : "Add to drop list")
+						.setTarget(target)
+						.setType(MenuAction.RUNELITE)
+						.onClick(e -> toggleItem(list.getId(), itemId, listed));
+					break;
+				}
+			}
+		}
 
 		if (showLists && !lists.isEmpty())
 		{
@@ -250,20 +281,20 @@ public class DropListsPlugin extends Plugin
 					.setOption(listed ? "Remove from" : "Add to")
 					.setTarget(ColorUtil.wrapWithColorTag(Text.escapeJagex(list.getName()), JagexColors.MENU_TARGET))
 					.setType(MenuAction.RUNELITE)
-					.onClick(e -> toggleItem(list, itemId));
+					.onClick(e -> toggleItem(list.getId(), itemId, listed));
 			}
 		}
 	}
 
-	private void toggleItem(DropList list, int itemId)
+	private void toggleItem(String listId, int itemId, boolean listed)
 	{
-		if (list.getItemIds().contains(itemId))
+		if (listed)
 		{
-			panel.removeItem(list.getId(), itemId);
+			panel.removeItem(listId, itemId);
 		}
 		else
 		{
-			panel.addItem(list.getId(), itemId);
+			panel.addItem(listId, itemId);
 		}
 	}
 }
