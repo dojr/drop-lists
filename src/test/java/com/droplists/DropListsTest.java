@@ -576,6 +576,32 @@ public class DropListsTest
 	}
 
 	@Test
+	public void messagesCanBeDismissed() throws Exception
+	{
+		createList("First", IRON_ORE);
+		DropList second = createList("Second", COPPER_ORE);
+		onEdt(() -> menuItem("First", "Delete list").doClick(0));
+		dismissMessage();
+		assertNull(findButton("Undo"::equals));
+		assertEquals(List.of(second), manager.getLists());
+
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("hello"));
+		assertTrue(statusContains("clipboard"));
+		dismissMessage();
+		assertFalse(statusContains(""));
+
+		// Leaves what was typed to be corrected
+		openEditor("Second");
+		settle();
+		add("Copper oer");
+		assertTrue(statusContains("Copper oer"));
+		dismissMessage();
+		assertFalse(statusContains(""));
+		assertEquals("Copper oer", searchField().getText());
+		assertEquals(List.of(COPPER_ORE), second.getItemIds());
+	}
+
+	@Test
 	public void draggingReordersWithoutOpeningTheList() throws Exception
 	{
 		DropList a = createList("Aaa");
@@ -1005,6 +1031,11 @@ public class DropListsTest
 		search(text);
 		pressEnter();
 		settle();
+	}
+
+	private void dismissMessage() throws Exception
+	{
+		onEdt(() -> find(panel, JButton.class, b -> "Dismiss".equals(b.getToolTipText())).doClick(0));
 	}
 
 	private JTextField nameField()

@@ -5,11 +5,14 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.inject.Inject;
+import javax.swing.BorderFactory;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
@@ -23,6 +26,7 @@ import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
+import net.runelite.client.util.SwingUtil;
 
 /**
  * The side panel, showing either all lists or the editor of one list.
@@ -178,35 +182,56 @@ class DropListsPanel extends PluginPanel
 
 	void showError(String message)
 	{
-		showStatus(message, ColorScheme.PROGRESS_ERROR_COLOR, 150);
+		showStatus(message, ColorScheme.PROGRESS_ERROR_COLOR, 135, null);
 	}
 
 	void showMessage(String message)
 	{
-		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 150);
+		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 135, null);
 	}
 
 	void showMessage(String message, String actionName, Runnable action)
 	{
-		// Leave room for the button
-		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 110);
-
 		JButton button = new JButton(actionName);
+		button.setMargin(new Insets(2, 8, 2, 8));
 		button.addActionListener(e ->
 		{
 			clearStatus();
 			action.run();
 		});
-		status.add(button, BorderLayout.EAST);
+		// Leave room for the button
+		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 90, button);
 	}
 
-	private void showStatus(String message, Color color, int width)
+	private void showStatus(String message, Color color, int width, JButton actionButton)
 	{
 		clearStatus();
 		// The fixed width makes the label wrap instead of being cut off
 		JLabel label = createSmallLabel("<html><body style='width: " + width + "px'>" + escape(message) + "</body></html>");
 		label.setForeground(color);
+
+		JButton dismissButton = new JButton("×");
+		SwingUtil.removeButtonDecorations(dismissButton);
+		dismissButton.setFont(FontManager.getRunescapeBoldFont());
+		dismissButton.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		dismissButton.setPreferredSize(new Dimension(20, 20));
+		dismissButton.setBorder(BorderFactory.createEmptyBorder());
+		// Keep the cursor in the search box
+		dismissButton.setFocusable(false);
+		dismissButton.setToolTipText("Dismiss");
+		dismissButton.addActionListener(e -> clearStatus());
+
+		// Keeps the buttons at their own height next to a message of several lines
+		JPanel buttons = new JPanel(new GridBagLayout());
+		buttons.setOpaque(false);
+		if (actionButton != null)
+		{
+			buttons.add(actionButton);
+		}
+		buttons.add(dismissButton);
+
 		status.add(label, BorderLayout.CENTER);
+		status.add(buttons, BorderLayout.EAST);
 		status.setVisible(true);
 		status.revalidate();
 	}
