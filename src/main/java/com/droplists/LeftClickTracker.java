@@ -1,6 +1,7 @@
 package com.droplists;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -13,6 +14,7 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 import javax.swing.SwingUtilities;
 import lombok.Setter;
+import lombok.Value;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.ItemComposition;
@@ -46,6 +48,42 @@ class LeftClickTracker
 	private static final String SWAPPER_ITEM_PREFIX = "item_";
 	private static final String USE = "Use";
 	private static final String DROP = "Drop";
+
+	@Value
+	static class OverrideInfo
+	{
+		ChangedClick.Source source;
+		String option;
+	}
+
+	/** Snapshot of active left-click overrides (MES or other plugins) for O(1) EDT lookups. */
+	static final class Overrides
+	{
+		static final Overrides EMPTY = new Overrides(Collections.emptyMap(), Collections.emptyMap());
+
+		private final Map<Integer, OverrideInfo> byVariationId;
+		private final Map<Integer, OverrideInfo> byExactItemId;
+
+		Overrides(Map<Integer, OverrideInfo> byVariationId, Map<Integer, OverrideInfo> byExactItemId)
+		{
+			this.byVariationId = byVariationId;
+			this.byExactItemId = byExactItemId;
+		}
+
+		OverrideInfo find(int itemId)
+		{
+			if (byExactItemId.isEmpty() && byVariationId.isEmpty())
+			{
+				return null;
+			}
+			OverrideInfo exact = byExactItemId.get(itemId);
+			if (exact != null)
+			{
+				return exact;
+			}
+			return byVariationId.isEmpty() ? null : byVariationId.get(ItemVariationMapping.map(itemId));
+		}
+	}
 
 	private static final class ItemMeta
 	{
@@ -358,6 +396,90 @@ class LeftClickTracker
 			SwingUtilities.invokeLater(() -> callback.accept(clicks));
 			return true;
 		});
+	}
+
+	/**
+	 * Collects active left-click overrides (non-Drop swaps from MES or other plugins) and passes
+	 * them to the callback on the EDT.
+	 */
+	void getOverrides(Consumer<Overrides> callback)
+	{
+		clientThread.invoke(() ->
+		{
+			if (client.getGameState().ordinal() < GameState.LOGIN_SCREEN.ordinal())
+			{
+				return false;
+			}
+
+			final Overrides overrides = collectOverrides();
+			SwingUtilities.invokeLater(() -> callback.accept(overrides));
+			return true;
+		});
+	}
+
+	private Overrides collectOverrides()
+	{
+		boolean swapperActive = isSwapperActive();
+		Map<Integer, OverrideInfo> byVariationId = Collections.emptyMap();
+		Map<Integer, OverrideInfo> byExactItemId = Collections.emptyMap();
+
+		if (swapperActive)
+		{
+			String prefix = SWAPPER_CONFIG_GROUP + "." + SWAPPER_ITEM_PREFIX;
+			List<String> keys = configManager.getConfigurationKeys(prefix);
+			if (!keys.isEmpty())
+			{
+				Map<Integer, OverrideInfo> map = new HashMap<>(keys.size() * 4 / 3 + 1);
+				for (String key : keys)
+				{
+					int itemId;
+					try
+					{
+						itemId = Integer.parseInt(key.substring(prefix.length()));
+					}
+					catch (NumberFormatException ex)
+					{
+						continue;
+					}
+					String cfg = configManager.getConfiguration(SWAPPER_CONFIG_GROUP, SWAPPER_ITEM_PREFIX + itemId);
+					if (cfg == null || cfg.isEmpty())
+					{
+						continue;
+					}
+					String option = resolveSwapperOption(itemManager.getItemComposition(itemId), cfg);
+					if (option != null && !DROP.equals(option))
+					{
+						map.put(itemId, new OverrideInfo(ChangedClick.Source.MENU_ENTRY_SWAPPER, option));
+					}
+				}
+				if (!map.isEmpty())
+				{
+					byVariationId = map;
+				}
+			}
+		}
+
+		if (!seenOptions.isEmpty())
+		{
+			Map<Integer, OverrideInfo> map = new HashMap<>(seenOptions.size() * 4 / 3 + 1);
+			for (Map.Entry<Integer, String> entry : seenOptions.entrySet())
+			{
+				int itemId = entry.getKey();
+				String option = entry.getValue();
+				if (!DROP.equals(option) && !option.equals(getExpectedOption(itemId, swapperActive)))
+				{
+					map.put(itemId, new OverrideInfo(ChangedClick.Source.OTHER, option));
+				}
+			}
+			if (!map.isEmpty())
+			{
+				byExactItemId = map;
+			}
+		}
+
+		return byVariationId.isEmpty() && byExactItemId.isEmpty()
+			? Overrides.EMPTY
+			: new Overrides(byVariationId, byExactItemId);
 	}
 
 	private List<ChangedClick> collectChangedClicks()

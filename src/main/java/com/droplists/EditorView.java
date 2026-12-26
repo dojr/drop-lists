@@ -48,10 +48,12 @@ class EditorView extends JPanel
 	private static final int MAX_ITEMS_ADDED_AT_ONCE = 100;
 	private static final int MAX_REPORTED_NAMES = 5;
 	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
+	private static final Border OVERRIDE_BORDER = BorderFactory.createLineBorder(ColorScheme.PROGRESS_ERROR_COLOR, 1);
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
 	private final ItemLookup itemLookup;
+	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
 	private final String listId;
 
@@ -63,18 +65,20 @@ class EditorView extends JPanel
 
 	// The items on the list by name, as different items can share one. Null until loaded.
 	private Map<String, List<ListedItem>> itemsByName;
+	private LeftClickTracker.Overrides overrides = LeftClickTracker.Overrides.EMPTY;
 
 	// Cached search results for the current searchField text so pressing Enter does not re-scan.
 	private String lastSearchText;
 	private Map<String, Integer> lastSearchResults;
 
-	EditorView(DropListsPanel panel, DropListManager dropListManager, ItemLookup itemLookup, ItemManager itemManager,
-		DropList list)
+	EditorView(DropListsPanel panel, DropListManager dropListManager, ItemLookup itemLookup,
+		LeftClickTracker leftClickTracker, ItemManager itemManager, DropList list)
 	{
 		super(new BorderLayout(0, 8));
 		this.panel = panel;
 		this.dropListManager = dropListManager;
 		this.itemLookup = itemLookup;
+		this.leftClickTracker = leftClickTracker;
 		this.itemManager = itemManager;
 		this.listId = list.getId();
 		setOpaque(false);
@@ -98,6 +102,7 @@ class EditorView extends JPanel
 		refreshToggle();
 		showRows();
 		loadItems();
+		refreshOverrides();
 	}
 
 	void focusName()
@@ -137,6 +142,22 @@ class EditorView extends JPanel
 	void refreshToggle()
 	{
 		toggleLabel.setText(dropListManager.isPaused() ? "All lists are off" : "Left-click drop");
+	}
+
+	void refreshOverrides()
+	{
+		leftClickTracker.getOverrides(loaded ->
+		{
+			if (!panel.isOpen(this))
+			{
+				return;
+			}
+			overrides = loaded;
+			if (itemsByName != null)
+			{
+				showRows();
+			}
+		});
 	}
 
 	private JPanel buildFields(DropList list)
@@ -485,18 +506,22 @@ class EditorView extends JPanel
 
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		row.setToolTipText(name);
 
 		JPanel east = new JPanel(new BorderLayout());
 		east.setOpaque(false);
+		long value = 0;
+		LeftClickTracker.OverrideInfo override = null;
 		if (listed)
 		{
-			long value = 0;
 			for (ListedItem item : listedItems)
 			{
 				if (item.getValue() > value)
 				{
 					value = item.getValue();
+				}
+				if (override == null && item.isDroppable())
+				{
+					override = overrides.find(item.getId());
 				}
 			}
 			if (itemLookup.isValuable(value))
@@ -504,9 +529,19 @@ class EditorView extends JPanel
 				JLabel valueLabel = DropListsPanel.createSmallLabel(QuantityFormatter.quantityToStackSize(value) + " gp");
 				valueLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
 				east.add(valueLabel, BorderLayout.CENTER);
-				row.setToolTipText(name + " is worth " + QuantityFormatter.formatNumber(value) + " gp");
 			}
 		}
+		else
+		{
+			override = overrides.find(iconId);
+		}
+
+		boolean valuable = listed && itemLookup.isValuable(value);
+		if (override != null)
+		{
+			row.setBorder(OVERRIDE_BORDER);
+		}
+		row.setToolTipText(buildRowTooltip(name, valuable, value, override));
 
 		row.add(new ItemIcon(itemManager, iconId), BorderLayout.WEST);
 		row.add(DropListsPanel.createNameLabel(name), BorderLayout.CENTER);
@@ -552,6 +587,26 @@ class EditorView extends JPanel
 			});
 		}
 		return row;
+	}
+
+	private static String buildRowTooltip(String name, boolean valuable, long value,
+		LeftClickTracker.OverrideInfo override)
+	{
+		if (override == null)
+		{
+			return valuable ? name + " is worth " + QuantityFormatter.formatNumber(value) + " gp" : name;
+		}
+
+		String source = override.getSource() == ChangedClick.Source.MENU_ENTRY_SWAPPER
+			? "Menu Entry Swapper"
+			: "another plugin";
+		String overrideText = "Overridden to " + override.getOption() + " by " + source;
+		if (valuable)
+		{
+			return "<html>" + DropListsPanel.escape(name + " is worth " + QuantityFormatter.formatNumber(value) + " gp")
+				+ "<br>" + DropListsPanel.escape(overrideText) + "</html>";
+		}
+		return name + " - " + overrideText;
 	}
 
 	private static boolean isRepeatedClick()

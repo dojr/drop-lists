@@ -124,7 +124,7 @@ class DropListsPanel extends PluginPanel
 		DropList list = dropListManager.findList(listId).orElseThrow();
 		clearStatus();
 		selectedListId = listId;
-		editor = new EditorView(this, dropListManager, itemLookup, itemManager, list);
+		editor = new EditorView(this, dropListManager, itemLookup, leftClickTracker, itemManager, list);
 		show(editor);
 		editor.focusSearch();
 	}
@@ -189,6 +189,10 @@ class DropListsPanel extends PluginPanel
 		if (editor == null)
 		{
 			listsView.refreshLeftClicks();
+		}
+		else
+		{
+			editor.refreshOverrides();
 		}
 	}
 
@@ -366,7 +370,7 @@ class DropListsPanel extends PluginPanel
 		return label;
 	}
 
-	private static String escape(String text)
+	static String escape(String text)
 	{
 		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
