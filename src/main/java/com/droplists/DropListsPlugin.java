@@ -21,6 +21,7 @@ import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
@@ -146,6 +147,16 @@ public class DropListsPlugin extends Plugin
 			dropListManager.load();
 			panel.reload();
 		});
+	}
+
+	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		// Resetting the plugin's settings turns the lists back on
+		if (event.getGroup().equals(DropListsConfig.CONFIG_GROUP) && event.getKey().equals(DropListsConfig.PAUSED_KEY))
+		{
+			SwingUtilities.invokeLater(panel::refreshPaused);
+		}
 	}
 
 	@Subscribe

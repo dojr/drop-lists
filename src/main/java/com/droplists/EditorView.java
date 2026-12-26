@@ -1,8 +1,10 @@
 package com.droplists;
 
+import java.awt.AWTEvent;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.EventQueue;
 import java.awt.Point;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
@@ -377,7 +379,23 @@ class EditorView extends JPanel
 	private JPanel buildItemRow(String name, int iconId)
 	{
 		boolean listed = itemsByName.containsKey(name);
-		Runnable action = listed ? () -> removeItems(name) : () -> addItems(List.of(name), unknown -> {});
+		Runnable action = () ->
+		{
+			if (isRepeatedClick())
+			{
+				// The first click already changed the rows, so this one is on the wrong item
+				return;
+			}
+
+			if (listed)
+			{
+				removeItems(name);
+			}
+			else
+			{
+				addItems(List.of(name), unknown -> {});
+			}
+		};
 
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
@@ -438,6 +456,12 @@ class EditorView extends JPanel
 			});
 		}
 		return row;
+	}
+
+	private static boolean isRepeatedClick()
+	{
+		AWTEvent event = EventQueue.getCurrentEvent();
+		return event instanceof MouseEvent && ((MouseEvent) event).getClickCount() > 1;
 	}
 
 	private static List<String> splitNames(String text)

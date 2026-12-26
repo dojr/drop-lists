@@ -9,6 +9,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
 import java.awt.event.InputEvent;
@@ -49,8 +50,10 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetItem;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.ConfigProfile;
 import net.runelite.client.config.Keybind;
 import net.runelite.client.eventbus.EventBus;
+import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyListener;
@@ -99,6 +102,7 @@ public class DropListsTest
 	// Untradeable, so the price search does not know it
 	private static final int PAYDIRT = 12011;
 	private static final int DAMAGED_ARMOUR = 697;
+	private static final int UNDROPPABLE = 98765;
 
 	/** Queues work like the game does, so tests decide when the next frame runs. */
 	private static class FakeClientThread extends ClientThread
@@ -192,12 +196,15 @@ public class DropListsTest
 		itemNames.put(PAYDIRT, "Pay-dirt");
 		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
 
+		switchProfile(1);
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
 		when(itemManager.canonicalize(anyInt())).thenAnswer(i -> i.getArgument(0));
 		when(itemManager.getItemComposition(anyInt())).thenAnswer(i ->
 		{
 			ItemComposition composition = mock(ItemComposition.class);
 			when(composition.getName()).thenReturn(getItemName(i.getArgument(0)));
+			when(composition.getInventoryActions()).thenReturn(new String[]{null, null, null, null,
+				i.<Integer>getArgument(0) == UNDROPPABLE ? "Destroy" : "Drop"});
 			return composition;
 		});
 		when(itemManager.search(anyString())).thenAnswer(i ->
@@ -226,7 +233,18 @@ public class DropListsTest
 			binder.bind(DropListsPanel.class).in(Singleton.class);
 		});
 		manager = injector.getInstance(DropListManager.class);
-		SwingUtilities.invokeAndWait(() -> panel = injector.getInstance(DropListsPanel.class));
+		SwingUtilities.invokeAndWait(() ->
+		{
+			manager.load();
+			panel = injector.getInstance(DropListsPanel.class);
+		});
+	}
+
+	private void switchProfile(long id)
+	{
+		ConfigProfile profile = mock(ConfigProfile.class);
+		when(profile.getId()).thenReturn(id);
+		when(configManager.getProfile()).thenReturn(profile);
 	}
 
 	@Test
@@ -607,6 +625,10 @@ public class DropListsTest
 		assertEquals(pluginConfig.highlightColor(), highlight(IRON_ORE, 1));
 		assertNull(highlight(COPPER_ORE, 1));
 
+		// Has no Drop option to swap
+		createList("Quest", UNDROPPABLE);
+		assertNull(highlight(UNDROPPABLE, 1));
+
 		// The whole stack counts
 		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(100L);
 		assertEquals(pluginConfig.highlightColor(), highlight(IRON_ORE, 999));
@@ -651,11 +673,89 @@ public class DropListsTest
 			}
 		});
 
+		switchProfile(2);
 		plugin.onProfileChanged(new ProfileChanged());
 		settle();
 		assertEquals(List.of(true), onEdt);
 		assertNotNull(findButton(text -> text.contains("Other profile")));
 		assertEquals("Drop", leftClickOption(IRON_ORE));
+	}
+
+	@Test
+	public void changesDuringAProfileSwitchDoNotOverwriteTheNewProfile() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList list = createList("Old profile", IRON_ORE);
+		String newLists = "[{\"id\":\"a\",\"name\":\"New profile\",\"itemIds\":[438],\"enabled\":true}]";
+		switchProfile(2);
+		config.put(DropListsConfig.LISTS_KEY, newLists);
+
+		panel.addItem(list.getId(), PAYDIRT);
+		settle();
+		assertEquals(newLists, config.get(DropListsConfig.LISTS_KEY));
+
+		plugin.onProfileChanged(new ProfileChanged());
+		settle();
+		assertEquals("New profile", manager.getLists().get(0).getName());
+
+		// Saves again from here on
+		createList("Another");
+		assertTrue(config.get(DropListsConfig.LISTS_KEY).contains("New profile"));
+		assertTrue(config.get(DropListsConfig.LISTS_KEY).contains("Another"));
+	}
+
+	@Test
+	public void resettingTheSettingsTurnsListsBackOnRightAway() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		createList("Mining", IRON_ORE);
+		onEdt(() -> panel.setPaused(true));
+		assertEquals("Use", leftClickOption(IRON_ORE));
+
+		pluginConfig.setPaused(false);
+		ConfigChanged event = new ConfigChanged();
+		event.setGroup(DropListsConfig.CONFIG_GROUP);
+		event.setKey(DropListsConfig.PAUSED_KEY);
+		plugin.onConfigChanged(event);
+		settle();
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		assertNull(find(panel, JLabel.class, l -> l.getText().contains("all off")));
+	}
+
+	@Test
+	public void doubleClickingOnlyRemovesOneItem() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE, PAYDIRT, COPPER_ORE);
+		openEditor("Mining");
+		settle();
+		for (int clickCount = 1; clickCount <= 2; clickCount++)
+		{
+			// Posted as the real thing, on whichever row is at the top by then
+			JButton button = find(findRows().get(0), JButton.class, b -> true);
+			for (int id : new int[]{MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED})
+			{
+				int modifiers = id == MouseEvent.MOUSE_PRESSED ? InputEvent.BUTTON1_DOWN_MASK : 0;
+				onEdt(() -> button.setSize(24, 32));
+				Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(
+					new MouseEvent(button, id, 0, modifiers, 5, 5, clickCount, false, MouseEvent.BUTTON1));
+			}
+			settle();
+		}
+		assertEquals(List.of(PAYDIRT, COPPER_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void oneNameCoversEveryTradeableItemWithThatName() throws Exception
+	{
+		addTradeable(6335, "Tribal mask");
+		addTradeable(6337, "Tribal mask");
+		addTradeable(6339, "Tribal mask");
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("tribal mask");
+		assertEquals(List.of(6335, 6337, 6339), list.getItemIds());
+		assertEquals(List.of("Tribal mask"), rows());
 	}
 
 	@Test

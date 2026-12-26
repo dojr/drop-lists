@@ -135,6 +135,12 @@ class DropListsPanel extends PluginPanel
 	void setPaused(boolean paused)
 	{
 		dropListManager.setPaused(paused);
+		refreshPaused();
+	}
+
+	void refreshPaused()
+	{
+		dropListManager.publishLists();
 		if (editor == null)
 		{
 			listsView.refresh();

@@ -49,8 +49,12 @@ class DropListManager
 	@Getter
 	private volatile List<DropList> snapshot = List.of();
 
+	// The profile the lists were loaded from
+	private long profileId;
+
 	void load()
 	{
+		profileId = configManager.getProfile().getId();
 		lists.clear();
 		String json = configManager.getConfiguration(DropListsConfig.CONFIG_GROUP, DropListsConfig.LISTS_KEY);
 		if (json != null && !json.isEmpty())
@@ -70,6 +74,12 @@ class DropListManager
 	/** Must be called after every change to the lists. */
 	private void save()
 	{
+		if (configManager.getProfile().getId() != profileId)
+		{
+			// The profile was just switched and its lists are about to be loaded. Do not overwrite them.
+			return;
+		}
+
 		configManager.setConfiguration(DropListsConfig.CONFIG_GROUP, DropListsConfig.LISTS_KEY, gson.toJson(lists));
 		publishLists();
 	}
@@ -162,7 +172,6 @@ class DropListManager
 	void setPaused(boolean paused)
 	{
 		config.setPaused(paused);
-		publishLists();
 	}
 
 	/**
@@ -193,7 +202,8 @@ class DropListManager
 		return itemManager.canonicalize(itemId);
 	}
 
-	private void publishLists()
+	/** Applies the lists. Called after every change to them or to whether they are paused. */
+	void publishLists()
 	{
 		List<DropList> copies = new ArrayList<>();
 		Set<Integer> activeItems = new HashSet<>();

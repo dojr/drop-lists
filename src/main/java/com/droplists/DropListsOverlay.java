@@ -4,6 +4,7 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
+import java.util.Arrays;
 import javax.inject.Inject;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.WidgetItem;
@@ -37,6 +38,12 @@ class DropListsOverlay extends WidgetItemOverlay
 	{
 		if (!menuEntrySwapService.isActive(itemId) || !config.highlightItems())
 		{
+			return;
+		}
+
+		if (!Arrays.asList(itemManager.getItemComposition(itemId).getInventoryActions()).contains("Drop"))
+		{
+			// Can only be destroyed or released, which is never swapped
 			return;
 		}
 

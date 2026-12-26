@@ -124,19 +124,22 @@ class ItemLookup
 
 		final Set<String> wanted = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 		wanted.addAll(names);
-		final Map<String, Integer> tradeable = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		final Map<String, Set<Integer>> tradeable = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 		for (ItemPrice itemPrice : itemManager.search(""))
 		{
 			if (wanted.contains(itemPrice.getName()))
 			{
-				tradeable.putIfAbsent(itemPrice.getName(), itemPrice.getId());
+				tradeable.computeIfAbsent(itemPrice.getName(), n -> new TreeSet<>()).add(itemPrice.getId());
 			}
 		}
 
 		clientThread.invoke(() ->
 		{
-			// A name can be shared by several items. Prefer the one being held, then the tradeable one.
-			tradeable.forEach((name, itemId) -> found.put(name, List.of(itemManager.canonicalize(itemId))));
+			// The bundled list has every item with the name, some of which players never get. Use it
+			// only for items that are neither tradeable nor held.
+			final Map<String, Set<Integer>> better = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+			tradeable.forEach((name, itemIds) ->
+				better.put(name, itemIds.stream().map(itemManager::canonicalize).collect(Collectors.toCollection(TreeSet::new))));
 
 			ItemContainer inventory = client.getItemContainer(InventoryID.INV);
 			if (inventory != null)
@@ -152,10 +155,11 @@ class ItemLookup
 					String name = itemManager.getItemComposition(itemId).getName();
 					if (name != null && wanted.contains(name))
 					{
-						found.put(name, List.of(itemId));
+						better.computeIfAbsent(name, n -> new TreeSet<>()).add(itemId);
 					}
 				}
 			}
+			better.forEach((name, itemIds) -> found.put(name, List.copyOf(itemIds)));
 
 			SwingUtilities.invokeLater(() -> callback.accept(found));
 		});
