@@ -178,9 +178,16 @@ public class DropListsPlugin extends Plugin
 	public void onConfigChanged(ConfigChanged event)
 	{
 		// Resetting the plugin's settings turns the lists back on
-		if (event.getGroup().equals(DropListsConfig.CONFIG_GROUP) && event.getKey().equals(DropListsConfig.PAUSED_KEY))
+		if (event.getGroup().equals(DropListsConfig.CONFIG_GROUP))
 		{
-			SwingUtilities.invokeLater(panel::refreshPaused);
+			if (event.getKey().equals(DropListsConfig.PAUSED_KEY))
+			{
+				SwingUtilities.invokeLater(panel::refreshPaused);
+			}
+			else if (event.getKey().equals(DropListsConfig.VALUE_WARNING_KEY))
+			{
+				SwingUtilities.invokeLater(panel::refreshEditorRows);
+			}
 		}
 		else if (event.getGroup().equals(LeftClickTracker.SWAPPER_CONFIG_GROUP)
 			&& LeftClickTracker.isRelevantSwapperKey(event.getKey()))

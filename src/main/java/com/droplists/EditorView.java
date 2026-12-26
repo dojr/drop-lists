@@ -48,7 +48,7 @@ class EditorView extends JPanel
 	private static final int MAX_ITEMS_ADDED_AT_ONCE = 100;
 	private static final int MAX_REPORTED_NAMES = 5;
 	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
-	private static final Border OVERRIDE_BORDER = BorderFactory.createLineBorder(ColorScheme.PROGRESS_ERROR_COLOR, 1);
+	private static final Border WARNING_BORDER = BorderFactory.createLineBorder(ColorScheme.PROGRESS_ERROR_COLOR, 1);
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
@@ -142,6 +142,14 @@ class EditorView extends JPanel
 	void refreshToggle()
 	{
 		toggleLabel.setText(dropListManager.isPaused() ? "All lists are off" : "Left-click drop");
+	}
+
+	void refreshRows()
+	{
+		if (itemsByName != null)
+		{
+			showRows();
+		}
 	}
 
 	void refreshOverrides()
@@ -537,9 +545,9 @@ class EditorView extends JPanel
 		}
 
 		boolean valuable = listed && itemLookup.isValuable(value);
-		if (override != null)
+		if (override != null || valuable)
 		{
-			row.setBorder(OVERRIDE_BORDER);
+			row.setBorder(WARNING_BORDER);
 		}
 		row.setToolTipText(buildRowTooltip(name, valuable, value, override));
 

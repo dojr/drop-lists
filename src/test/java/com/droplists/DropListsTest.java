@@ -646,7 +646,9 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 		assertNotNull(find(panel, JLabel.class, l -> "1.25M gp".equals(l.getText())));
+		assertNotNull(findItemRow("Dragon dagger").getBorder());
 		assertNull(find(panel, JLabel.class, l -> l.getText().startsWith("99")));
+		assertNull(findItemRow("Iron ore").getBorder());
 
 		// Turned off
 		back();
@@ -654,6 +656,7 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 		assertNull(find(panel, JLabel.class, l -> l.getText().endsWith(" gp")));
+		assertNull(findItemRow("Dragon dagger").getBorder());
 	}
 
 	@Test

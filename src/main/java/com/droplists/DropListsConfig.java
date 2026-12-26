@@ -15,6 +15,7 @@ public interface DropListsConfig extends Config
 	String CONFIG_GROUP = "drop-lists";
 	String LISTS_KEY = "lists";
 	String PAUSED_KEY = "paused";
+	String VALUE_WARNING_KEY = "valueWarning";
 
 	@ConfigItem(
 		keyName = "highlightItems",
@@ -42,7 +43,7 @@ public interface DropListsConfig extends Config
 	@Range
 	@Units(" gp")
 	@ConfigItem(
-		keyName = "valueWarning",
+		keyName = VALUE_WARNING_KEY,
 		name = "Value warning",
 		description = "Mark items on your lists that are worth at least this much, by the higher of their"
 			+ " Grand Exchange price and high alchemy value. Set to 0 to turn off.",

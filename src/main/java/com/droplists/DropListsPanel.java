@@ -196,6 +196,15 @@ class DropListsPanel extends PluginPanel
 		}
 	}
 
+	/** Redraws the open editor rows when display settings such as value warning change. */
+	void refreshEditorRows()
+	{
+		if (editor != null)
+		{
+			editor.refreshRows();
+		}
+	}
+
 	/** The message shown in whichever view is open. */
 	JComponent getStatus()
 	{
