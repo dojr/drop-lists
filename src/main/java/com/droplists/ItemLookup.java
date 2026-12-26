@@ -27,7 +27,8 @@ import net.runelite.client.game.ItemManager;
 import net.runelite.http.api.item.ItemPrice;
 
 /**
- * Finds items by name and names by item. Called on the EDT, and calls back on the EDT.
+ * Finds items by name and looks up what there is to know about them. Unless noted otherwise,
+ * called on the EDT and calls back on the EDT.
  */
 @Singleton
 class ItemLookup
@@ -43,6 +44,9 @@ class ItemLookup
 
 	@Inject
 	private ItemNames itemNames;
+
+	@Inject
+	private DropListsConfig config;
 
 	/**
 	 * Returns the names containing the text with an item id to show for each, best matches first.
@@ -174,11 +178,25 @@ class ItemLookup
 			for (int itemId : itemIds)
 			{
 				String name = itemManager.getItemComposition(itemId).getName();
-				items.add(new ListedItem(itemId, name == null || name.equals("null") ? "Unknown item " + itemId : name));
+				items.add(new ListedItem(itemId, name == null || name.equals("null") ? "Unknown item " + itemId : name,
+					getItemValue(itemId)));
 			}
 
 			SwingUtilities.invokeLater(() -> callback.accept(items));
 			return true;
 		});
+	}
+
+	/** Must be called on the client thread. */
+	long getItemValue(int itemId)
+	{
+		return Math.max(itemManager.getItemPrice(itemId), itemManager.getItemComposition(itemId).getHaPrice());
+	}
+
+	/** Whether to warn about an item or stack of this value. */
+	boolean isValuable(long value)
+	{
+		int warning = config.valueWarning();
+		return warning > 0 && value >= warning;
 	}
 }

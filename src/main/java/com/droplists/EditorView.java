@@ -31,6 +31,7 @@ import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
+import net.runelite.client.util.QuantityFormatter;
 import net.runelite.client.util.SwingUtil;
 
 /**
@@ -374,6 +375,18 @@ class EditorView extends JPanel
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
 		row.setToolTipText(name);
+
+		JPanel east = new JPanel(new BorderLayout());
+		east.setOpaque(false);
+		long value = itemsByName.getOrDefault(name, List.of()).stream().mapToLong(ListedItem::getValue).max().orElse(0);
+		if (itemLookup.isValuable(value))
+		{
+			JLabel valueLabel = DropListsPanel.createSmallLabel(QuantityFormatter.quantityToStackSize(value) + " gp");
+			valueLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
+			east.add(valueLabel, BorderLayout.CENTER);
+			row.setToolTipText(name + " is worth " + QuantityFormatter.formatNumber(value) + " gp");
+		}
+
 		row.add(new ItemIcon(itemManager, iconId), BorderLayout.WEST);
 		row.add(DropListsPanel.createNameLabel(name), BorderLayout.CENTER);
 
@@ -387,7 +400,8 @@ class EditorView extends JPanel
 		button.setFocusable(false);
 		button.setToolTipText(listed ? "Remove from this list" : "Add to this list");
 		button.addActionListener(e -> action.run());
-		row.add(button, BorderLayout.EAST);
+		east.add(button, BorderLayout.EAST);
+		row.add(east, BorderLayout.EAST);
 
 		if (!listed)
 		{

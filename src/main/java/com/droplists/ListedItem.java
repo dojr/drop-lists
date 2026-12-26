@@ -7,4 +7,5 @@ class ListedItem
 {
 	int id;
 	String name;
+	long value;
 }

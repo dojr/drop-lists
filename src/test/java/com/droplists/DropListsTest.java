@@ -4,8 +4,11 @@ import com.google.gson.Gson;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
 import com.google.inject.Singleton;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
 import java.awt.event.InputEvent;
@@ -38,6 +41,7 @@ import net.runelite.api.events.PostMenuSort;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.api.widgets.WidgetItem;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
@@ -45,6 +49,7 @@ import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
+import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.AsyncBufferedImage;
 import net.runelite.http.api.item.ItemPrice;
 import static org.junit.Assert.assertEquals;
@@ -54,15 +59,18 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.atMost;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -137,6 +145,7 @@ public class DropListsTest
 	private final Client client = mock(Client.class);
 	private final ItemManager itemManager = mock(ItemManager.class);
 	private final ConfigManager configManager = mock(ConfigManager.class);
+	private final DropListsConfig pluginConfig = spy(new DropListsConfig() {});
 
 	private Injector injector;
 	private DropListManager manager;
@@ -181,6 +190,8 @@ public class DropListsTest
 			binder.bind(ClientThread.class).toInstance(clientThread);
 			binder.bind(ItemManager.class).toInstance(itemManager);
 			binder.bind(ConfigManager.class).toInstance(configManager);
+			binder.bind(DropListsConfig.class).toInstance(pluginConfig);
+			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
 			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
 			binder.bind(EventBus.class).toInstance(mock(EventBus.class));
 			binder.bind(Gson.class).toInstance(new Gson());
@@ -544,6 +555,45 @@ public class DropListsTest
 	}
 
 	@Test
+	public void valuableItemsAreMarkedInTheEditor() throws Exception
+	{
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(99_999L);
+		createList("Junk", IRON_ORE, DRAGON_DAGGER);
+		openEditor("Junk");
+		settle();
+		assertNotNull(find(panel, JLabel.class, l -> "1.25M gp".equals(l.getText())));
+		assertNull(find(panel, JLabel.class, l -> l.getText().startsWith("99")));
+
+		// Turned off
+		back();
+		when(pluginConfig.valueWarning()).thenReturn(0);
+		openEditor("Junk");
+		settle();
+		assertNull(find(panel, JLabel.class, l -> l.getText().endsWith(" gp")));
+	}
+
+	@Test
+	public void itemsThatDropAreHighlighted() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE);
+		assertEquals(pluginConfig.highlightColor(), highlight(IRON_ORE, 1));
+		assertNull(highlight(COPPER_ORE, 1));
+
+		// The whole stack counts
+		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(100L);
+		assertEquals(pluginConfig.highlightColor(), highlight(IRON_ORE, 999));
+		assertEquals(pluginConfig.valuableColor(), highlight(IRON_ORE, 1000));
+
+		onEdt(() -> manager.setListEnabled(list.getId(), false));
+		assertNull(highlight(IRON_ORE, 1));
+
+		onEdt(() -> manager.setListEnabled(list.getId(), true));
+		when(pluginConfig.highlightItems()).thenReturn(false);
+		assertNull(highlight(IRON_ORE, 1));
+	}
+
+	@Test
 	public void onlyExactItemsAreSwapped() throws Exception
 	{
 		DropList list = createList("Junk", PRAYER_POTION_1, DRAGON_DAGGER);
@@ -803,6 +853,21 @@ public class DropListsTest
 	private static void onEdt(Runnable r) throws Exception
 	{
 		SwingUtilities.invokeAndWait(r);
+	}
+
+	/** Returns the color an inventory item is outlined with, or null. */
+	private Color highlight(int itemId, int quantity)
+	{
+		clearInvocations(itemManager);
+		WidgetItem item = mock(WidgetItem.class);
+		when(item.getQuantity()).thenReturn(quantity);
+		when(item.getCanvasBounds()).thenReturn(new Rectangle(0, 0, 36, 32));
+		Graphics2D graphics = new BufferedImage(36, 32, BufferedImage.TYPE_INT_ARGB).createGraphics();
+		injector.getInstance(DropListsOverlay.class).renderItemOverlay(graphics, itemId, item);
+
+		ArgumentCaptor<Color> color = ArgumentCaptor.forClass(Color.class);
+		verify(itemManager, atMost(1)).getItemOutline(eq(itemId), eq(quantity), color.capture());
+		return color.getAllValues().stream().findFirst().orElse(null);
 	}
 
 	/** Hovers an inventory item and returns what left-clicking it would do. */

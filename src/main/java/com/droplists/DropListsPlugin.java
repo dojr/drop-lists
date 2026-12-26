@@ -20,6 +20,7 @@ import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ImageUtil;
 
 @Slf4j
@@ -45,6 +46,12 @@ public class DropListsPlugin extends Plugin
 	@Inject
 	private MenuEntrySwapService menuEntrySwapService;
 
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private DropListsOverlay overlay;
+
 	private DropListsPanel panel;
 	private NavigationButton navButton;
 
@@ -65,12 +72,14 @@ public class DropListsPlugin extends Plugin
 			.build();
 
 		clientToolbar.addNavigation(navButton);
+		overlayManager.add(overlay);
 		log.debug("Drop Lists started");
 	}
 
 	@Override
 	protected void shutDown()
 	{
+		overlayManager.remove(overlay);
 		clientToolbar.removeNavigation(navButton);
 		dropListManager.shutdown();
 		eventBus.unregister(menuEntrySwapService);
