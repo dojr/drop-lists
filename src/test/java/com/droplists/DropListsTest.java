@@ -1,0 +1,1569 @@
+package com.droplists;
+
+import com.google.gson.Gson;
+import com.google.inject.Guice;
+import com.google.inject.Injector;
+import com.google.inject.Singleton;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Graphics2D;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.event.ContainerAdapter;
+import java.awt.event.ContainerEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemContainer;
+import net.runelite.api.KeyCode;
+import net.runelite.api.Menu;
+import net.runelite.api.MenuAction;
+import net.runelite.api.MenuEntry;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.MenuOpened;
+import net.runelite.api.events.PostMenuSort;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.widgets.Widget;
+import net.runelite.api.widgets.WidgetItem;
+import net.runelite.client.callback.ClientThread;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.ConfigProfile;
+import net.runelite.client.config.Keybind;
+import net.runelite.client.eventbus.EventBus;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginChanged;
+import net.runelite.client.events.ProfileChanged;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.input.KeyListener;
+import net.runelite.client.input.KeyManager;
+import net.runelite.client.plugins.Plugin;
+import net.runelite.client.plugins.PluginManager;
+import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.ColorScheme;
+import net.runelite.client.ui.DynamicGridLayout;
+import net.runelite.client.ui.components.materialtabs.MaterialTab;
+import net.runelite.client.ui.components.materialtabs.MaterialTabGroup;
+import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.AsyncBufferedImage;
+import net.runelite.http.api.item.ItemPrice;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Drives the real panel, manager and swap service. Only the game client is faked.
+ */
+public class DropListsTest
+{
+	private static final int COPPER_ORE = 436;
+	private static final int TIN_ORE = 438;
+	private static final int IRON_ORE = 440;
+	private static final int PRAYER_POTION_4 = 2434;
+	private static final int PRAYER_POTION_3 = 139;
+	private static final int PRAYER_POTION_2 = 141;
+	private static final int PRAYER_POTION_1 = 143;
+	private static final int DRAGON_DAGGER = 1215;
+	private static final int DRAGON_DAGGER_PP = 5698;
+	// Untradeable, so the price search does not know it
+	private static final int PAYDIRT = 12011;
+	private static final int DAMAGED_ARMOUR = 697;
+	private static final int UNDROPPABLE = 98765;
+
+	/** Queues work like the game does, so tests decide when the next frame runs. */
+	private static class FakeClientThread extends ClientThread
+	{
+		private final Queue<BooleanSupplier> queue = new ArrayDeque<>();
+
+		@Override
+		public void invoke(Runnable r)
+		{
+			invokeLater(r);
+		}
+
+		@Override
+		public void invoke(BooleanSupplier r)
+		{
+			invokeLater(r);
+		}
+
+		@Override
+		public void invokeLater(Runnable r)
+		{
+			invokeLater(() ->
+			{
+				r.run();
+				return true;
+			});
+		}
+
+		@Override
+		public void invokeLater(BooleanSupplier r)
+		{
+			queue.add(r);
+		}
+
+		void runFrame()
+		{
+			for (int i = queue.size(); i > 0; i--)
+			{
+				BooleanSupplier r = queue.remove();
+				if (!r.getAsBoolean())
+				{
+					queue.add(r);
+				}
+			}
+		}
+	}
+
+	private static class FakeConfig implements DropListsConfig
+	{
+		private boolean paused;
+
+		@Override
+		public boolean paused()
+		{
+			return paused;
+		}
+
+		@Override
+		public void setPaused(boolean paused)
+		{
+			this.paused = paused;
+		}
+	}
+
+	private final Map<Integer, String> itemNames = new HashMap<>();
+	private final List<ItemPrice> prices = new ArrayList<>();
+	private final Map<String, String> config = new HashMap<>();
+	private final FakeClientThread clientThread = new FakeClientThread();
+	private final Client client = mock(Client.class);
+	private final ItemManager itemManager = mock(ItemManager.class);
+	private final ConfigManager configManager = mock(ConfigManager.class);
+	private final PluginManager pluginManager = mock(PluginManager.class);
+	private final KeyManager keyManager = mock(KeyManager.class);
+	private final DropListsConfig pluginConfig = spy(new FakeConfig());
+
+	private boolean freeWorld;
+	private Injector injector;
+	private DropListManager manager;
+	private DropListsPanel panel;
+
+	@Before
+	public void before() throws Exception
+	{
+		addTradeable(COPPER_ORE, "Copper ore");
+		addTradeable(TIN_ORE, "Tin ore");
+		addTradeable(IRON_ORE, "Iron ore");
+		addTradeable(PRAYER_POTION_1, "Prayer potion(1)");
+		addTradeable(PRAYER_POTION_2, "Prayer potion(2)");
+		addTradeable(PRAYER_POTION_3, "Prayer potion(3)");
+		addTradeable(PRAYER_POTION_4, "Prayer potion(4)");
+		addTradeable(DRAGON_DAGGER, "Dragon dagger");
+		addTradeable(DRAGON_DAGGER_PP, "Dragon dagger(p++)");
+		itemNames.put(PAYDIRT, "Pay-dirt");
+		itemNames.put(DAMAGED_ARMOUR, "Damaged armour");
+
+		switchProfile(1);
+		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
+		when(itemManager.canonicalize(anyInt())).thenAnswer(i -> i.getArgument(0));
+		when(itemManager.getItemComposition(anyInt())).thenAnswer(i ->
+		{
+			ItemComposition composition = mock(ItemComposition.class);
+			int itemId = i.getArgument(0);
+			when(composition.getId()).thenReturn(itemId);
+			boolean members = itemId == DRAGON_DAGGER || itemId == DRAGON_DAGGER_PP;
+			when(composition.getName()).thenReturn(getItemName(itemId) + (members && freeWorld ? " (Members)" : ""));
+			when(composition.getMembersName()).thenReturn(getItemName(itemId));
+			when(composition.getInventoryActions()).thenReturn(new String[]{null,
+				members && !freeWorld ? "Wield" : null, null, null,
+				itemId == UNDROPPABLE ? "Destroy" : "Drop"});
+			return composition;
+		});
+		when(itemManager.search(anyString())).thenAnswer(i ->
+		{
+			String query = i.<String>getArgument(0).toLowerCase();
+			return prices.stream().filter(p -> p.getName().toLowerCase().contains(query)).collect(Collectors.toList());
+		});
+		when(itemManager.getImage(anyInt())).thenAnswer(i -> new AsyncBufferedImage(clientThread, 36, 32, BufferedImage.TYPE_INT_ARGB));
+		when(configManager.getConfiguration(anyString(), anyString())).thenAnswer(i -> config.get(i.<String>getArgument(1)));
+		doAnswer(i -> config.put(i.getArgument(1), i.getArgument(2)))
+			.when(configManager).setConfiguration(anyString(), anyString(), any(String.class));
+
+		injector = Guice.createInjector(binder ->
+		{
+			binder.bind(Client.class).toInstance(client);
+			binder.bind(ClientThread.class).toInstance(clientThread);
+			binder.bind(ItemManager.class).toInstance(itemManager);
+			binder.bind(ConfigManager.class).toInstance(configManager);
+			binder.bind(DropListsConfig.class).toInstance(pluginConfig);
+			binder.bind(PluginManager.class).toInstance(pluginManager);
+			binder.bind(KeyManager.class).toInstance(keyManager);
+			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
+			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
+			binder.bind(ScheduledExecutorService.class).toInstance(mock(ScheduledExecutorService.class));
+			binder.bind(EventBus.class).toInstance(mock(EventBus.class));
+			binder.bind(Gson.class).toInstance(new Gson());
+			// Share the panel between the plugin and the test
+			binder.bind(DropListsPanel.class).in(Singleton.class);
+		});
+		manager = injector.getInstance(DropListManager.class);
+		SwingUtilities.invokeAndWait(() ->
+		{
+			manager.load();
+			panel = injector.getInstance(DropListsPanel.class);
+		});
+	}
+
+	private void switchProfile(long id)
+	{
+		ConfigProfile profile = mock(ConfigProfile.class);
+		when(profile.getId()).thenReturn(id);
+		when(configManager.getProfile()).thenReturn(profile);
+	}
+
+	@Test
+	public void editorShowsTheItemsAndLeavingKeepsThem() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE, PAYDIRT);
+		openEditor("Mining");
+		settle();
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
+
+		back();
+		settle();
+		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
+	}
+
+	@Test
+	public void newListIsEnabledAndReadyToBeNamed() throws Exception
+	{
+		onEdt(() -> findButton("New list"::equals).doClick(0));
+		settle();
+		DropList list = manager.getLists().get(0);
+		assertTrue(list.isEnabled());
+		assertEquals("New list", nameField().getSelectedText());
+
+		add("Iron ore");
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+	}
+
+	@Test
+	public void searchingListsBestMatchesFirst() throws Exception
+	{
+		createList("Junk", COPPER_ORE);
+		openEditor("Junk");
+		settle();
+		search("coal");
+		assertEquals(List.of("Coal", "Coal bag", "Coal fragment"), rows().subList(0, 3));
+		assertTrue(rows().contains("Ground charcoal"));
+
+		search("");
+		assertEquals(List.of("Copper ore"), rows());
+	}
+
+	@Test
+	public void clickingAResultAddsAndRemovesIt() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		search("dragon dagger");
+		clickRow("Dragon dagger(p++)", "+");
+		assertEquals(List.of(IRON_ORE, DRAGON_DAGGER_PP), list.getItemIds());
+		assertEquals("dragon dagger", searchField().getText());
+
+		clickRow("Dragon dagger(p++)", "×");
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void removingAnItemFromTheList() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE, PAYDIRT);
+		openEditor("Mining");
+		settle();
+		clickRow("Iron ore", "×");
+		assertEquals(List.of("Pay-dirt"), rows());
+		assertEquals(List.of(PAYDIRT), list.getItemIds());
+	}
+
+	@Test
+	public void enterAddsAnExactNameAndClearsTheSearch() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		add("damaged armour");
+		assertEquals(List.of(IRON_ORE, DAMAGED_ARMOUR), list.getItemIds());
+		assertEquals(List.of("Iron ore", "Damaged armour"), rows());
+		assertEquals("", searchField().getText());
+	}
+
+	@Test
+	public void enterAddsTheOnlyResult() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("damaged armo");
+		assertEquals(List.of(DAMAGED_ARMOUR), list.getItemIds());
+	}
+
+	@Test
+	public void enterDoesNotGuessBetweenResults() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("dragon dag");
+		assertTrue(list.getItemIds().isEmpty());
+		assertTrue(statusContains("no item is called: dragon dag."));
+		assertEquals("dragon dag", searchField().getText());
+
+		// Typing on clears the message
+		search("dragon dagger");
+		assertFalse(statusContains(""));
+	}
+
+	@Test
+	public void severalNamesCanBePasted() throws Exception
+	{
+		DropList list = createList("Mining");
+		openEditor("Mining");
+		settle();
+		add("tin ore, Copper oer, iron ORE, null");
+		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
+		// What was not found stays to be corrected
+		assertEquals("Copper oer, null", searchField().getText());
+		assertTrue(statusContains("Copper oer, null."));
+	}
+
+	@Test
+	public void longReportsAreShortened() throws Exception
+	{
+		createList("Mining");
+		openEditor("Mining");
+		settle();
+		add("x1, x2, x3, x4, x5, x6, x7");
+		assertTrue(statusContains("x1, x2, x3, x4, x5 and 2 more"));
+	}
+
+	@Test
+	public void wildcardAddsEveryVersion() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		search("prayer potion(*), zzz*");
+		assertEquals(List.of("Prayer potion(1)", "Prayer potion(2)", "Prayer potion(3)", "Prayer potion(4)"), rows());
+
+		add("prayer potion(*), zzz*");
+		assertEquals(List.of(PRAYER_POTION_1, PRAYER_POTION_2, PRAYER_POTION_3, PRAYER_POTION_4), list.getItemIds());
+		assertEquals("zzz*", searchField().getText());
+	}
+
+	@Test
+	public void wildcardThatMatchesTooMuchAddsNothing() throws Exception
+	{
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("*");
+		assertTrue(list.getItemIds().isEmpty());
+		assertTrue(statusContains("can be added at once"));
+	}
+
+	@Test
+	public void oneNameCoversEveryUntradeableItemWithThatName() throws Exception
+	{
+		List<Integer> sameName = injector.getInstance(ItemNames.class).find("graceful hood");
+		assertTrue(sameName.size() > 1);
+
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		add("graceful hood");
+		assertEquals(List.of("Iron ore", "Graceful hood"), rows());
+		assertEquals(sameName, list.getItemIds().subList(1, list.getItemIds().size()));
+
+		clickRow("Graceful hood", "×");
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void bundledItemListIsUsable()
+	{
+		ItemNames names = injector.getInstance(ItemNames.class);
+		assertEquals(List.of(DAMAGED_ARMOUR), names.find("DAMAGED ARMOUR"));
+		assertEquals(List.of(PAYDIRT), names.find("Pay-dirt"));
+		// Noted coal is left out
+		assertFalse(names.find("Coal").contains(454));
+		assertFalse(names.find("Partyhat & specs").isEmpty());
+		assertTrue(names.find("null").isEmpty());
+		assertTrue(names.find("Damaged armor").isEmpty());
+	}
+
+	@Test
+	public void leavingDuringLookupStillAddsToTheRightList() throws Exception
+	{
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second", COPPER_ORE);
+		openEditor("First");
+		settle();
+		search("Tin ore");
+		pressEnter();
+		back();
+		openEditor("Second");
+		settle();
+		assertEquals(List.of(IRON_ORE, TIN_ORE), first.getItemIds());
+		assertEquals(List.of(COPPER_ORE), second.getItemIds());
+		assertEquals(List.of("Copper ore"), rows());
+	}
+
+	@Test
+	public void overviewCountsUpdateAfterPendingAdd() throws Exception
+	{
+		createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+		search("Tin ore");
+		pressEnter();
+		back();
+		settle();
+		assertNotNull(findButton(text -> text.contains("2 items")));
+	}
+
+	@Test
+	public void itemsNewerThanTheBundledListAreFoundInTheInventory() throws Exception
+	{
+		int newItem = 99999;
+		itemNames.put(newItem, "Brand new item");
+		DropList list = createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+		add("brand new item");
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+
+		ItemContainer inventory = mock(ItemContainer.class);
+		when(inventory.getItems()).thenReturn(new Item[]{new Item(-1, 0), new Item(newItem, 1)});
+		when(client.getItemContainer(InventoryID.INV)).thenReturn(inventory);
+		add("brand new item");
+		assertEquals(List.of(IRON_ORE, newItem), list.getItemIds());
+		assertFalse(statusContains(""));
+	}
+
+	@Test
+	public void inventoryAddAndRemoveUpdateTheOpenList() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+
+		panel.addItem(list.getId(), PAYDIRT);
+		settle();
+		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
+
+		panel.removeItem(list.getId(), IRON_ORE);
+		settle();
+		assertEquals(List.of(PAYDIRT), list.getItemIds());
+		assertEquals(List.of("Pay-dirt"), rows());
+	}
+
+	@Test
+	public void renamingIsSavedWhenThePanelCloses() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+		onEdt(() ->
+		{
+			nameField().setText("Ores");
+			panel.onDeactivate();
+		});
+		assertEquals("Ores", list.getName());
+	}
+
+	@Test
+	public void unchangedListIsNotWritten() throws Exception
+	{
+		createList("Mining", IRON_ORE, PAYDIRT);
+		openEditor("Mining");
+		settle();
+		clearInvocations(configManager);
+		add("Iron ore");
+		back();
+		settle();
+		verify(configManager, never()).setConfiguration(anyString(), anyString(), any(String.class));
+	}
+
+	@Test
+	public void iconsAreOnlyLoadedWhenShown() throws Exception
+	{
+		Integer[] itemIds = new Integer[200];
+		Arrays.setAll(itemIds, i -> 1000 + i);
+		Arrays.stream(itemIds).forEach(id -> itemNames.put(id, "Item " + id));
+		createList("Long", itemIds);
+		openEditor("Long");
+		settle();
+		assertEquals(200, rows().size());
+
+		onEdt(() ->
+		{
+			panel.setSize(225, 600);
+			layOut(panel);
+			panel.paint(new BufferedImage(225, 600, BufferedImage.TYPE_INT_ARGB).createGraphics());
+		});
+		verify(itemManager, atLeast(5)).getImage(anyInt());
+		verify(itemManager, atMost(20)).getImage(anyInt());
+	}
+
+	@Test
+	public void deletingCanBeUndone() throws Exception
+	{
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second", COPPER_ORE);
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+
+		onEdt(() -> menuItem("First", "Delete list").doClick(0));
+		assertEquals(List.of(second), manager.getLists());
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertNull(findButton(text -> text.contains("First")));
+
+		onEdt(() -> findButton("Undo"::equals).doClick(0));
+		assertEquals(List.of(first, second), manager.getLists());
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		assertNotNull(findButton(text -> text.contains("First")));
+		assertNull(findButton("Undo"::equals));
+	}
+
+	@Test
+	public void messagesCanBeDismissed() throws Exception
+	{
+		createList("First", IRON_ORE);
+		DropList second = createList("Second", COPPER_ORE);
+		onEdt(() -> menuItem("First", "Delete list").doClick(0));
+		dismissMessage();
+		assertNull(findButton("Undo"::equals));
+		assertEquals(List.of(second), manager.getLists());
+
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("hello"));
+		assertTrue(statusContains("clipboard"));
+		dismissMessage();
+		assertFalse(statusContains(""));
+
+		// Leaves what was typed to be corrected
+		openEditor("Second");
+		settle();
+		add("Copper oer");
+		assertTrue(statusContains("Copper oer"));
+		dismissMessage();
+		assertFalse(statusContains(""));
+		assertEquals("Copper oer", searchField().getText());
+		assertEquals(List.of(COPPER_ORE), second.getItemIds());
+	}
+
+	@Test
+	public void draggingReordersWithoutOpeningTheList() throws Exception
+	{
+		DropList a = createList("Aaa");
+		DropList b = createList("Bbb");
+		DropList c = createList("Ccc");
+		onEdt(() ->
+		{
+			panel.setSize(225, 600);
+			layOut(panel);
+
+			JButton button = findButton(text -> text.contains("Aaa"));
+			mouse(button, MouseEvent.MOUSE_PRESSED, 0);
+			for (int y = 2; y <= 25; y++)
+			{
+				// The row moves along with the mouse
+				int rowOffset = button.getParent().getY();
+				mouse(button, MouseEvent.MOUSE_DRAGGED, y - rowOffset);
+				layOut(panel);
+			}
+			mouse(button, MouseEvent.MOUSE_RELEASED, 0);
+		});
+		assertEquals(List.of(b, a, c), manager.getLists());
+		assertNull(panel.getSelectedListId());
+		assertTrue(config.get(DropListsConfig.LISTS_KEY).indexOf("Bbb") < config.get(DropListsConfig.LISTS_KEY).indexOf("Aaa"));
+
+		// A plain click still opens it
+		onEdt(() ->
+		{
+			JButton button = findButton(text -> text.contains("Aaa"));
+			mouse(button, MouseEvent.MOUSE_PRESSED, 0);
+			mouse(button, MouseEvent.MOUSE_RELEASED, 0);
+		});
+		assertEquals(a.getId(), panel.getSelectedListId());
+	}
+
+	@Test
+	public void valuableItemsAreMarkedInTheEditor() throws Exception
+	{
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(99_999L);
+		createList("Junk", IRON_ORE, DRAGON_DAGGER);
+		openEditor("Junk");
+		settle();
+		assertNotNull(find(panel, JLabel.class, l -> "1.25M gp".equals(l.getText())));
+		assertNotNull(findItemRow("Dragon dagger").getBorder());
+		assertNull(find(panel, JLabel.class, l -> l.getText().startsWith("99")));
+		assertNull(findItemRow("Iron ore").getBorder());
+
+		// Turned off
+		back();
+		when(pluginConfig.valueWarning()).thenReturn(0);
+		openEditor("Junk");
+		settle();
+		assertNull(find(panel, JLabel.class, l -> l.getText().endsWith(" gp")));
+		assertNull(findItemRow("Dragon dagger").getBorder());
+	}
+
+	@Test
+	public void itemsThatDropAreHighlighted() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE);
+		assertEquals(pluginConfig.highlightColor(), highlight(IRON_ORE, 1));
+		assertNull(highlight(COPPER_ORE, 1));
+
+		// Has no Drop option to swap
+		createList("Quest", UNDROPPABLE);
+		assertNull(highlight(UNDROPPABLE, 1));
+
+		// The whole stack counts
+		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(100L);
+		assertEquals(pluginConfig.highlightColor(), highlight(IRON_ORE, 999));
+		assertEquals(pluginConfig.valuableColor(), highlight(IRON_ORE, 1000));
+
+		onEdt(() -> manager.setListEnabled(list.getId(), false));
+		assertNull(highlight(IRON_ORE, 1));
+
+		onEdt(() -> manager.setListEnabled(list.getId(), true));
+		when(pluginConfig.highlightItems()).thenReturn(false);
+		assertNull(highlight(IRON_ORE, 1));
+	}
+
+	@Test
+	public void onlyExactItemsAreSwapped() throws Exception
+	{
+		DropList list = createList("Junk", PRAYER_POTION_1, DRAGON_DAGGER);
+		onEdt(() -> manager.setListEnabled(list.getId(), true));
+
+		assertEquals("Drop", leftClickOption(PRAYER_POTION_1));
+		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
+		assertEquals("Use", leftClickOption(PRAYER_POTION_4));
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER_PP));
+
+		onEdt(() -> manager.setListEnabled(list.getId(), false));
+		assertEquals("Use", leftClickOption(PRAYER_POTION_1));
+	}
+
+	@Test
+	public void profileChangeRebuildsOnTheEdt() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		config.put(DropListsConfig.LISTS_KEY, "[{\"id\":\"a\",\"name\":\"Other profile\",\"itemIds\":[440,null],\"enabled\":true}]");
+
+		List<Boolean> onEdt = new ArrayList<>();
+		((Container) panel.getComponent(0)).addContainerListener(new ContainerAdapter()
+		{
+			@Override
+			public void componentAdded(ContainerEvent e)
+			{
+				onEdt.add(SwingUtilities.isEventDispatchThread());
+			}
+		});
+
+		switchProfile(2);
+		plugin.onProfileChanged(new ProfileChanged());
+		settle();
+		assertEquals(List.of(true), onEdt);
+		assertNotNull(findButton(text -> text.contains("Other profile")));
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+	}
+
+	@Test
+	public void changesDuringAProfileSwitchDoNotOverwriteTheNewProfile() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList list = createList("Old profile", IRON_ORE);
+		String newLists = "[{\"id\":\"a\",\"name\":\"New profile\",\"itemIds\":[438],\"enabled\":true}]";
+		switchProfile(2);
+		config.put(DropListsConfig.LISTS_KEY, newLists);
+
+		panel.addItem(list.getId(), PAYDIRT);
+		settle();
+		assertEquals(newLists, config.get(DropListsConfig.LISTS_KEY));
+
+		plugin.onProfileChanged(new ProfileChanged());
+		settle();
+		assertEquals("New profile", manager.getLists().get(0).getName());
+
+		// Saves again from here on
+		createList("Another");
+		assertTrue(config.get(DropListsConfig.LISTS_KEY).contains("New profile"));
+		assertTrue(config.get(DropListsConfig.LISTS_KEY).contains("Another"));
+	}
+
+	@Test
+	public void resettingTheSettingsTurnsListsBackOnRightAway() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		createList("Mining", IRON_ORE);
+		onEdt(() -> panel.setPaused(true));
+		assertEquals("Use", leftClickOption(IRON_ORE));
+
+		pluginConfig.setPaused(false);
+		ConfigChanged event = new ConfigChanged();
+		event.setGroup(DropListsConfig.CONFIG_GROUP);
+		event.setKey(DropListsConfig.PAUSED_KEY);
+		plugin.onConfigChanged(event);
+		settle();
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		assertNull(find(panel, JLabel.class, l -> l.getText().contains("all off")));
+	}
+
+	@Test
+	public void doubleClickingOnlyRemovesOneItem() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE, PAYDIRT, COPPER_ORE);
+		openEditor("Mining");
+		settle();
+		for (int clickCount = 1; clickCount <= 2; clickCount++)
+		{
+			// Posted as the real thing, on whichever row is at the top by then
+			JButton button = find(findRows().get(0), JButton.class, b -> true);
+			for (int id : new int[]{MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED})
+			{
+				int modifiers = id == MouseEvent.MOUSE_PRESSED ? InputEvent.BUTTON1_DOWN_MASK : 0;
+				onEdt(() -> button.setSize(24, 32));
+				Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(
+					new MouseEvent(button, id, 0, modifiers, 5, 5, clickCount, false, MouseEvent.BUTTON1));
+			}
+			settle();
+		}
+		assertEquals(List.of(PAYDIRT, COPPER_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void oneNameCoversEveryTradeableItemWithThatName() throws Exception
+	{
+		addTradeable(6335, "Tribal mask");
+		addTradeable(6337, "Tribal mask");
+		addTradeable(6339, "Tribal mask");
+		DropList list = createList("Junk");
+		openEditor("Junk");
+		settle();
+		add("tribal mask");
+		assertEquals(List.of(6335, 6337, 6339), list.getItemIds());
+		assertEquals(List.of("Tribal mask"), rows());
+	}
+
+	@Test
+	public void inventoryMenuOffersEveryListWhileShiftIsHeld() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second <3", COPPER_ORE);
+
+		assertEquals(List.of(), openInventoryMenu(plugin, IRON_ORE).getOptions());
+
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		assertEquals(List.of("Drop lists", "> Remove from First", "> Add to Second <lt>3"),
+			openInventoryMenu(plugin, IRON_ORE).getOptions());
+
+		openInventoryMenu(plugin, IRON_ORE).click("> Add to Second <lt>3");
+		openInventoryMenu(plugin, IRON_ORE).click("> Remove from First");
+		settle();
+		assertEquals(List.of(), first.getItemIds());
+		assertEquals(List.of(COPPER_ORE, IRON_ORE), second.getItemIds());
+		assertNotNull(findButton(text -> text.contains("Second <3 2 items")));
+	}
+
+	@Test
+	public void inventoryMenuOffersTheOpenListWithoutShift() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList list = createList("First", IRON_ORE);
+		openEditor("First");
+		settle();
+		assertEquals(List.of("Remove from drop list"), openInventoryMenu(plugin, IRON_ORE).getOptions());
+		openInventoryMenu(plugin, PAYDIRT).click("Add to drop list");
+		settle();
+		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
+
+		when(pluginConfig.menuNeedsShift()).thenReturn(false);
+		assertEquals(List.of("Remove from drop list", "Drop lists", "> Remove from First"),
+			openInventoryMenu(plugin, IRON_ORE).getOptions());
+	}
+
+	@Test
+	public void allListsCanBeTurnedOffAndBackOn() throws Exception
+	{
+		createList("On", IRON_ORE);
+		DropList off = createList("Off", COPPER_ORE);
+		onEdt(() -> manager.setListEnabled(off.getId(), false));
+
+		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertNotNull(find(panel, JLabel.class, l -> l.getText().equals("Drop Lists (all off)")));
+
+		// Stays off after a restart, and for new lists
+		onEdt(manager::load);
+		createList("New", TIN_ORE);
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertEquals("Use", leftClickOption(TIN_ORE));
+
+		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		assertEquals("Use", leftClickOption(COPPER_ORE));
+	}
+
+	@Test
+	public void hotkeyTogglesAllLists() throws Exception
+	{
+		when(pluginConfig.toggleHotkey()).thenReturn(new Keybind(KeyEvent.VK_F6, 0));
+		startPlugin();
+		ArgumentCaptor<KeyListener> listener = ArgumentCaptor.forClass(KeyListener.class);
+		verify(keyManager).registerKeyListener(listener.capture());
+		createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+
+		KeyEvent press = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_F6);
+		KeyEvent release = keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_F6);
+		listener.getValue().keyPressed(press);
+		listener.getValue().keyReleased(release);
+		settle();
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertNotNull(find(panel, JLabel.class, l -> l.getText().equals("All lists are off")));
+		verify(client).addChatMessage(any(), anyString(), eq("Drop lists are now off."), any());
+
+		listener.getValue().keyPressed(press);
+		settle();
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		verify(client).addChatMessage(any(), anyString(), eq("Drop lists are now on."), any());
+	}
+
+	@Test
+	public void leftClicksTabListsChangesFromSettings() throws Exception
+	{
+		Plugin swapper = mock(Plugin.class);
+		when(swapper.getName()).thenReturn("Menu Entry Swapper");
+		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
+		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
+		when(configManager.getConfigurationKeys("menuentryswapper.item_"))
+			.thenReturn(List.of("menuentryswapper.item_" + COPPER_ORE, "menuentryswapper.item_" + DRAGON_DAGGER));
+		config.put("item_" + COPPER_ORE, "4");
+		config.put("item_" + DRAGON_DAGGER, "-1");
+		startPlugin();
+		DropList list = createList("Junk", IRON_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
+
+		openLeftClicksTab();
+		assertEquals(List.of("Drop Lists", "Junk: 3 items",
+			"Menu Entry Swapper", "Copper ore: Use -> Drop", "Dragon dagger: Wield -> Use, not Drop"), leftClicks());
+
+		// Updates when lists are turned off
+		onEdt(() -> panel.setPaused(true));
+		settle();
+		assertEquals(List.of("Menu Entry Swapper", "Copper ore: Use -> Drop", "Dragon dagger: Wield -> Use"), leftClicks());
+
+		when(pluginManager.isPluginActive(swapper)).thenReturn(false);
+		onEdt(() -> panel.setPaused(false));
+		settle();
+		assertEquals(List.of("Drop Lists", "Junk: 3 items"), leftClicks());
+		assertEquals(3, list.getItemIds().size());
+	}
+
+	@Test
+	public void leftClicksTabRecordsOtherPluginsWhileHovering() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		createList("Junk", IRON_ORE);
+		openLeftClicksTab();
+
+		hover(COPPER_ORE, "Use");
+		hover(IRON_ORE, "Drop");
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+
+		// Shift changes the click for that moment only
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		hover(DRAGON_DAGGER, "Drop");
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(false);
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+
+		hover(DRAGON_DAGGER, "<col=ff9040>Sharpen");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item", "Other plugins", "Dragon dagger: Wield -> Sharpen"),
+			leftClicks());
+
+		// Something stops the item from being dropped
+		hover(IRON_ORE, "Use");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item", "Other plugins", "Dragon dagger: Wield -> Sharpen", "Iron ore: Stays Use, not Drop"),
+			leftClicks());
+
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item", "Other plugins", "Iron ore: Stays Use, not Drop"), leftClicks());
+
+		plugin.onPluginChanged(new PluginChanged(mock(Plugin.class), false));
+		settle();
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+	}
+
+	@Test
+	public void leftClicksTabShowsOnlyActiveListsAndCanBeSearched() throws Exception
+	{
+		startPlugin();
+		DropList off = createList("Off", COPPER_ORE);
+		onEdt(() -> manager.setListEnabled(off.getId(), false));
+		createList("Junk", IRON_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
+		createList("Iron", TIN_ORE);
+		openLeftClicksTab();
+		hover(DRAGON_DAGGER, "Sharpen");
+		List<String> all = List.of("Drop Lists", "Junk: 3 items", "Iron: 1 item",
+			"Other plugins", "Dragon dagger: Wield -> Sharpen");
+		assertEquals(all, leftClicks());
+
+		// Finds lists, and the items on them
+		onEdt(() -> searchField().setText(" IRON "));
+		assertEquals(List.of("Drop Lists", "Iron: 1 item", "Iron ore: Use -> Drop"), leftClicks());
+
+		onEdt(() -> searchField().setText("dagger"));
+		assertEquals(List.of("Drop Lists", "Dragon dagger(p++): Wield -> Drop",
+			"Other plugins", "Dragon dagger: Wield -> Sharpen"), leftClicks());
+
+		// Keeps the search when something changes
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Dragon dagger(p++): Wield -> Drop"), leftClicks());
+
+		// On a list that is off
+		onEdt(() -> searchField().setText("copper"));
+		assertEquals(List.of("Nothing found"), leftClicks());
+
+		onEdt(() -> searchField().setText(""));
+		assertEquals(all.subList(0, 3), leftClicks());
+
+		onEdt(() -> panel.setPaused(true));
+		settle();
+		assertEquals(List.of("No changes found"), leftClicks());
+	}
+
+	@Test
+	public void editorHighlightsOverriddenItemsWithRedOutlineAndTooltip() throws Exception
+	{
+		Plugin swapper = mock(Plugin.class);
+		when(swapper.getName()).thenReturn("Menu Entry Swapper");
+		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
+		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
+		when(configManager.getConfigurationKeys("menuentryswapper.item_"))
+			.thenReturn(List.of("menuentryswapper.item_" + COPPER_ORE, "menuentryswapper.item_" + DRAGON_DAGGER));
+		config.put("item_" + COPPER_ORE, "4");
+		config.put("item_" + DRAGON_DAGGER, "-1");
+		startPlugin();
+
+		createList("Junk", IRON_ORE, COPPER_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
+		openEditor("Junk");
+		settle();
+
+		JPanel daggerRow = findItemRow("Dragon dagger(p++)");
+		assertNotNull(daggerRow.getBorder());
+		assertTrue(daggerRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+
+		// Swapping to Drop is not an override, and unlisted/normal items have no red outline
+		assertNull(findItemRow("Copper ore").getBorder());
+		assertNull(findItemRow("Iron ore").getBorder());
+
+		// Search results also show the red outline and tooltip while adding items
+		search("dragon dagger");
+		JPanel searchRow = findItemRow("Dragon dagger");
+		assertNotNull(searchRow.getBorder());
+		assertTrue(searchRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+
+		// Other-plugin overrides update live while the editor is open
+		search("");
+		hover(IRON_ORE, "Use");
+		JPanel ironRow = findItemRow("Iron ore");
+		assertNotNull(ironRow.getBorder());
+		assertTrue(ironRow.getToolTipText().contains("Overridden to Use by another plugin"));
+
+		hover(IRON_ORE, "Drop");
+		assertNull(findItemRow("Iron ore").getBorder());
+	}
+
+	@Test
+	public void changingWorldTypeUpdatesWhatItemsCanDo() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		createList("Junk", IRON_ORE);
+		openLeftClicksTab();
+
+		// Free worlds take away the options of members items
+		freeWorld = true;
+		hover(DRAGON_DAGGER, "Use");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+
+		freeWorld = false;
+		logIn(plugin);
+		hover(IRON_ORE, "Drop");
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+	}
+
+	@Test
+	public void namesOfMembersItemsAreTheSameOnFreeWorlds() throws Exception
+	{
+		freeWorld = true;
+		createList("Junk", DRAGON_DAGGER);
+		openEditor("Junk");
+		settle();
+		assertEquals(List.of("Dragon dagger"), rows());
+	}
+
+	@Test
+	public void overriddenItemsAreNoLongerMarkedOnceTheListIsOff() throws Exception
+	{
+		startPlugin();
+		createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		hover(IRON_ORE, "Use");
+		assertNotNull(findItemRow("Iron ore").getBorder());
+
+		onEdt(() -> panel.setPaused(true));
+		settle();
+		assertNull(findItemRow("Iron ore").getBorder());
+
+		onEdt(() -> panel.setPaused(false));
+		settle();
+		assertNotNull(findItemRow("Iron ore").getBorder());
+
+		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
+		settle();
+		assertNull(findItemRow("Iron ore").getBorder());
+	}
+
+	@Test
+	public void quickChangesDoNotHideItems() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+
+		// Two items are added before the first is loaded, and one removed before the reload that causes
+		onEdt(() -> panel.updateItems(list.getId(), List.of(), List.of(COPPER_ORE)));
+		onEdt(() -> panel.updateItems(list.getId(), List.of(), List.of(TIN_ORE)));
+		clientThread.runFrame();
+		onEdt(() -> {});
+		onEdt(() -> panel.updateItems(list.getId(), List.of(IRON_ORE), List.of()));
+		settle();
+		assertEquals(List.of("Copper ore", "Tin ore"), rows());
+	}
+
+	private JPanel findItemRow(String name) throws Exception
+	{
+		JPanel[] found = new JPanel[1];
+		onEdt(() ->
+		{
+			for (Container row : findRows())
+			{
+				if (find(row, JLabel.class, l -> true).getText().equals(name))
+				{
+					found[0] = (JPanel) row;
+					return;
+				}
+			}
+			throw new AssertionError("No row for " + name);
+		});
+		return found[0];
+	}
+
+	@Test
+	public void importReportsBadDataAndIgnoresBadItems() throws Exception
+	{
+		for (String bad : Arrays.asList(null, "", "hello", "{}", "[1]"))
+		{
+			onEdt(() -> find(panel, ListsView.class, v -> true).importList(bad));
+			assertTrue("no message for " + bad, statusContains("clipboard"));
+		}
+		assertTrue(manager.getLists().isEmpty());
+
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("{\"name\":\"Shared\",\"itemIds\":[440,null,440,12011]}"));
+		settle();
+		assertEquals(List.of(IRON_ORE, PAYDIRT), manager.getLists().get(0).getItemIds());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
+		assertFalse(statusContains("clipboard"));
+	}
+
+	@Test
+	public void editorWaitsForTheClientToStart() throws Exception
+	{
+		DropList list = createList("Mining", IRON_ORE);
+		when(client.getGameState()).thenReturn(GameState.STARTING);
+		openEditor("Mining");
+		settle();
+		assertTrue(rows().isEmpty());
+
+		when(client.getGameState()).thenReturn(GameState.LOGIN_SCREEN);
+		settle();
+		assertEquals(List.of("Iron ore"), rows());
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+	}
+
+	private String getItemName(int id)
+	{
+		return itemNames.computeIfAbsent(id, i -> injector.getInstance(ItemNames.class).search(name -> true).entrySet().stream()
+			.filter(e -> e.getValue().contains(i)).map(Map.Entry::getKey).findFirst().orElse("null"));
+	}
+
+	private void addTradeable(int id, String name)
+	{
+		itemNames.put(id, name);
+		ItemPrice price = new ItemPrice();
+		price.setId(id);
+		price.setName(name);
+		prices.add(price);
+	}
+
+	private DropList createList(String name, Integer... itemIds) throws Exception
+	{
+		onEdt(() ->
+		{
+			DropList list = manager.createList(name);
+			manager.updateItems(list.getId(), List.of(), Arrays.asList(itemIds));
+			panel.reload();
+		});
+		return manager.getLists().get(manager.getLists().size() - 1);
+	}
+
+	private void openEditor(String name) throws Exception
+	{
+		onEdt(() -> findButton(text -> text.contains(name)).doClick(0));
+	}
+
+	private void back() throws Exception
+	{
+		onEdt(() -> findButton("<"::equals).doClick(0));
+	}
+
+	private void search(String text) throws Exception
+	{
+		onEdt(() -> searchField().setText(text));
+	}
+
+	private void pressEnter() throws Exception
+	{
+		onEdt(() -> searchField().postActionEvent());
+	}
+
+	private void add(String text) throws Exception
+	{
+		search(text);
+		pressEnter();
+		settle();
+	}
+
+	private void dismissMessage() throws Exception
+	{
+		onEdt(() -> find(panel, JButton.class, b -> "Dismiss".equals(b.getToolTipText())).doClick(0));
+	}
+
+	private JTextField nameField()
+	{
+		return find(panel, JTextField.class, f -> f != searchField());
+	}
+
+	private JTextField searchField()
+	{
+		return find(panel, JTextField.class, f -> f.getClientProperty("JTextField.placeholderText") != null);
+	}
+
+	/** The names of the items shown in the editor. */
+	private List<String> rows() throws Exception
+	{
+		List<String> names = new ArrayList<>();
+		onEdt(() -> findRows().forEach(row -> names.add(find(row, JLabel.class, l -> true).getText())));
+		return names;
+	}
+
+	private void clickRow(String name, String button) throws Exception
+	{
+		onEdt(() ->
+		{
+			for (Container row : findRows())
+			{
+				if (find(row, JLabel.class, l -> true).getText().equals(name))
+				{
+					find(row, JButton.class, b -> b.getText().equals(button)).doClick(0);
+					return;
+				}
+			}
+			throw new AssertionError("No row for " + name);
+		});
+		settle();
+	}
+
+	private List<Container> findRows()
+	{
+		ItemIcon first = find(panel, ItemIcon.class, i -> true);
+		if (first == null)
+		{
+			return List.of();
+		}
+		return Arrays.stream(first.getParent().getParent().getComponents())
+			.map(c -> (Container) c)
+			.filter(row -> find(row, ItemIcon.class, i -> true) != null)
+			.collect(Collectors.toList());
+	}
+
+	private static void layOut(Container container)
+	{
+		container.doLayout();
+		for (Component child : container.getComponents())
+		{
+			if (child instanceof Container)
+			{
+				layOut((Container) child);
+			}
+		}
+	}
+
+	private boolean statusContains(String text)
+	{
+		return find(panel, JLabel.class, l -> l.isVisible() && l.getForeground().equals(ColorScheme.PROGRESS_ERROR_COLOR)
+			&& l.getText().contains(text)) != null;
+	}
+
+	private JButton findButton(Predicate<String> text)
+	{
+		return find(panel, JButton.class, b -> text.test(buttonText(b)));
+	}
+
+	private JMenuItem menuItem(String list, String item)
+	{
+		return Arrays.stream(findButton(text -> text.contains(list)).getComponentPopupMenu().getComponents())
+			.map(c -> (JMenuItem) c)
+			.filter(i -> i.getText().equals(item))
+			.findFirst().orElseThrow();
+	}
+
+	private static void mouse(Component component, int id, int y)
+	{
+		int modifiers = id == MouseEvent.MOUSE_RELEASED ? 0 : InputEvent.BUTTON1_DOWN_MASK;
+		int button = id == MouseEvent.MOUSE_DRAGGED ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1;
+		component.dispatchEvent(new MouseEvent(component, id, 0, modifiers, 20, 10 + y, 1, false, button));
+	}
+
+	/** The rows on the overview are buttons with labels inside. */
+	private static String buttonText(JButton button)
+	{
+		return button.getText() + Arrays.stream(button.getComponents())
+			.map(c -> ((JLabel) c).getText())
+			.collect(Collectors.joining(" "));
+	}
+
+	private static <T extends Component> T find(Container container, Class<T> type, Predicate<T> filter)
+	{
+		for (Component child : container.getComponents())
+		{
+			if (type.isInstance(child) && filter.test(type.cast(child)))
+			{
+				return type.cast(child);
+			}
+			if (child instanceof Container)
+			{
+				T match = find((Container) child, type, filter);
+				if (match != null)
+				{
+					return match;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Runs client frames and the EDT until all queued work has landed. */
+	private void settle() throws Exception
+	{
+		for (int i = 0; i < 5; i++)
+		{
+			clientThread.runFrame();
+			onEdt(() -> {});
+		}
+	}
+
+	private static void onEdt(Runnable r) throws Exception
+	{
+		SwingUtilities.invokeAndWait(r);
+	}
+
+	private void openLeftClicksTab() throws Exception
+	{
+		onEdt(() ->
+		{
+			MaterialTab tab = find(panel, MaterialTab.class, t -> t.getText().equals("Left-clicks"));
+			((MaterialTabGroup) tab.getParent()).select(tab);
+		});
+		settle();
+	}
+
+	/** The headings and rows on the left-clicks tab. */
+	private List<String> leftClicks() throws Exception
+	{
+		List<String> texts = new ArrayList<>();
+		onEdt(() ->
+		{
+			LeftClicksView view = find(panel, LeftClicksView.class, v -> true);
+			Container rows = (Container) find(view, JPanel.class, p -> p.getLayout() instanceof DynamicGridLayout);
+			for (Component row : rows.getComponents())
+			{
+				if (row instanceof JLabel)
+				{
+					texts.add(((JLabel) row).getText());
+					continue;
+				}
+				List<JLabel> labels = new ArrayList<>();
+				find((Container) row, JLabel.class, label -> !labels.add(label));
+				texts.add(labels.get(0).getText() + ": " + labels.get(1).getText());
+			}
+		});
+		return texts;
+	}
+
+	/** Moves the mouse over an inventory item after other plugins gave it this left-click option. */
+	private void hover(int itemId, String option) throws Exception
+	{
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(itemId);
+		MenuEntry entry = mock(MenuEntry.class);
+		when(entry.getOption()).thenReturn(option);
+		when(entry.getWidget()).thenReturn(widget);
+		Menu menu = mock(Menu.class);
+		when(menu.getMenuEntries()).thenReturn(new MenuEntry[]{mock(MenuEntry.class), entry});
+		when(client.getMenu()).thenReturn(menu);
+		injector.getInstance(LeftClickTracker.class).onPostMenuSort(new PostMenuSort());
+		settle();
+	}
+
+	private void logIn(DropListsPlugin plugin) throws Exception
+	{
+		GameStateChanged event = new GameStateChanged();
+		event.setGameState(GameState.LOGGED_IN);
+		plugin.onGameStateChanged(event);
+		settle();
+	}
+
+	private DropListsPlugin startPlugin() throws Exception
+	{
+		DropListsPlugin plugin = new DropListsPlugin()
+		{
+			{
+				// Normally set by the plugin manager
+				injector = DropListsTest.this.injector;
+			}
+		};
+		injector.injectMembers(plugin);
+		onEdt(plugin::startUp);
+		return plugin;
+	}
+
+	private KeyEvent keyEvent(int id, int keyCode)
+	{
+		return new KeyEvent(panel, id, 0, 0, keyCode, KeyEvent.CHAR_UNDEFINED)
+		{
+			@Override
+			public int getExtendedKeyCode()
+			{
+				// Only filled in for real key presses
+				return keyCode;
+			}
+		};
+	}
+
+	/** Records what the plugin puts in a menu, as Mockito mocks do not remember what they are set to. */
+	private static class FakeMenu
+	{
+		private final Menu menu = mock(Menu.class);
+		private final List<String> options = new ArrayList<>();
+		private final List<Consumer<MenuEntry>> actions = new ArrayList<>();
+		private final List<FakeMenu> submenus = new ArrayList<>();
+
+		FakeMenu(int existingEntries)
+		{
+			for (int i = 0; i < existingEntries; i++)
+			{
+				insert(i);
+			}
+			when(menu.createMenuEntry(anyInt())).thenAnswer(i -> insert(i.getArgument(0)));
+		}
+
+		private MenuEntry insert(int idx)
+		{
+			options.add(idx, "");
+			actions.add(idx, null);
+			submenus.add(idx, null);
+			return mock(MenuEntry.class, i ->
+			{
+				switch (i.getMethod().getName())
+				{
+					case "setOption":
+						options.set(idx, i.getArgument(0));
+						break;
+					case "setTarget":
+						options.set(idx, (options.get(idx) + " " + i.getArgument(0)).trim());
+						break;
+					case "onClick":
+						actions.set(idx, i.getArgument(0));
+						break;
+					case "createSubMenu":
+						submenus.set(idx, new FakeMenu(0));
+						return submenus.get(idx).menu;
+				}
+				return i.getMock();
+			});
+		}
+
+		/** The added options from top to bottom, those in a submenu after a ">". */
+		List<String> getOptions()
+		{
+			List<String> all = new ArrayList<>();
+			for (int i = options.size() - 1; i >= 0; i--)
+			{
+				if (!options.get(i).isEmpty())
+				{
+					all.add(options.get(i).replaceAll("</?col[^>]*>", ""));
+				}
+				if (submenus.get(i) != null)
+				{
+					submenus.get(i).getOptions().forEach(option -> all.add("> " + option));
+				}
+			}
+			return all;
+		}
+
+		void click(String option)
+		{
+			for (int i = 0; i < options.size(); i++)
+			{
+				if (options.get(i).replaceAll("</?col[^>]*>", "").equals(option))
+				{
+					actions.get(i).accept(null);
+					return;
+				}
+				if (submenus.get(i) != null && option.startsWith("> "))
+				{
+					submenus.get(i).click(option.substring(2));
+					return;
+				}
+			}
+			throw new AssertionError("No option " + option + " in " + getOptions());
+		}
+	}
+
+	private FakeMenu openInventoryMenu(DropListsPlugin plugin, int itemId)
+	{
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(itemId);
+		MenuEntry examine = mock(MenuEntry.class);
+		when(examine.getWidget()).thenReturn(widget);
+		when(examine.getOption()).thenReturn("Examine");
+		when(examine.getTarget()).thenReturn("");
+		when(examine.getIdentifier()).thenReturn(10);
+
+		MenuEntry[] entries = {mock(MenuEntry.class), examine};
+		FakeMenu menu = new FakeMenu(entries.length);
+		when(client.getMenu()).thenReturn(menu.menu);
+		MenuOpened event = new MenuOpened();
+		event.setMenuEntries(entries);
+		plugin.onMenuOpened(event);
+		return menu;
+	}
+
+	/** Returns the color an inventory item is outlined with, or null. */
+	private Color highlight(int itemId, int quantity)
+	{
+		clearInvocations(itemManager);
+		WidgetItem item = mock(WidgetItem.class);
+		when(item.getQuantity()).thenReturn(quantity);
+		when(item.getCanvasBounds()).thenReturn(new Rectangle(0, 0, 36, 32));
+		Graphics2D graphics = new BufferedImage(36, 32, BufferedImage.TYPE_INT_ARGB).createGraphics();
+		injector.getInstance(DropListsOverlay.class).renderItemOverlay(graphics, itemId, item);
+
+		ArgumentCaptor<Color> color = ArgumentCaptor.forClass(Color.class);
+		verify(itemManager, atMost(1)).getItemOutline(eq(itemId), eq(quantity), color.capture());
+		return color.getAllValues().stream().findFirst().orElse(null);
+	}
+
+	/** Hovers an inventory item and returns what left-clicking it would do. */
+	private String leftClickOption(int itemId)
+	{
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(itemId);
+
+		String[] options = {"Examine", "Drop", "Use"};
+		MenuAction[] types = {MenuAction.CC_OP_LOW_PRIORITY, MenuAction.CC_OP_LOW_PRIORITY, MenuAction.WIDGET_TARGET};
+		MenuEntry[] entries = new MenuEntry[options.length];
+		for (int i = 0; i < options.length; i++)
+		{
+			entries[i] = mock(MenuEntry.class);
+			when(entries[i].getOption()).thenReturn(options[i]);
+			when(entries[i].getType()).thenReturn(types[i]);
+			when(entries[i].getWidget()).thenReturn(widget);
+		}
+
+		Menu menu = mock(Menu.class);
+		when(menu.getMenuEntries()).thenReturn(entries);
+		when(client.getMenu()).thenReturn(menu);
+		injector.getInstance(MenuEntrySwapService.class).onPostMenuSort(new PostMenuSort());
+		return entries[entries.length - 1].getOption();
+	}
+}

@@ -2,11 +2,19 @@ package com.droplists;
 
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
+import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
+import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.KeyCode;
+import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
@@ -15,12 +23,20 @@ import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginChanged;
 import net.runelite.client.events.ProfileChanged;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.JagexColors;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.ColorUtil;
+import net.runelite.client.util.HotkeyListener;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.Text;
 
 @Slf4j
 @PluginDescriptor(
@@ -37,10 +53,16 @@ public class DropListsPlugin extends Plugin
 	private ClientThread clientThread;
 
 	@Inject
+	private KeyManager keyManager;
+
+	@Inject
 	private ClientToolbar clientToolbar;
 
 	@Inject
 	private EventBus eventBus;
+
+	@Inject
+	private DropListsConfig config;
 
 	@Inject
 	private DropListManager dropListManager;
@@ -48,16 +70,42 @@ public class DropListsPlugin extends Plugin
 	@Inject
 	private MenuEntrySwapService menuEntrySwapService;
 
+	@Inject
+	private LeftClickTracker leftClickTracker;
+
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private DropListsOverlay overlay;
+
+	@Inject
+	private ItemNames itemNames;
+
+	@Inject
+	private ScheduledExecutorService executor;
+
 	private DropListsPanel panel;
 	private NavigationButton navButton;
+
+	private final HotkeyListener toggleHotkey = new HotkeyListener(() -> config.toggleHotkey())
+	{
+		@Override
+		public void hotkeyPressed()
+		{
+			SwingUtilities.invokeLater(() -> toggleAllLists());
+		}
+	};
 
 	@Override
 	protected void startUp()
 	{
 		eventBus.register(menuEntrySwapService);
+		eventBus.register(leftClickTracker);
 		dropListManager.load();
 
 		panel = injector.getInstance(DropListsPanel.class);
+		leftClickTracker.setChangeListener(() -> SwingUtilities.invokeLater(panel::refreshLeftClicks));
 
 		final BufferedImage icon = ImageUtil.loadImageResource(DropListsPlugin.class, "icon.png");
 		navButton = NavigationButton.builder()
@@ -68,16 +116,41 @@ public class DropListsPlugin extends Plugin
 			.build();
 
 		clientToolbar.addNavigation(navButton);
+		overlayManager.add(overlay);
+		keyManager.registerKeyListener(toggleHotkey);
+		executor.execute(itemNames::preload);
 		log.debug("Drop Lists started");
 	}
 
 	@Override
 	protected void shutDown()
 	{
+		keyManager.unregisterKeyListener(toggleHotkey);
+		overlayManager.remove(overlay);
+		clientThread.invoke(overlay::clearCache);
 		clientToolbar.removeNavigation(navButton);
+		navButton = null;
+		leftClickTracker.setChangeListener(() -> {});
+		panel = null;
 		dropListManager.shutdown();
+		leftClickTracker.clear();
+		eventBus.unregister(leftClickTracker);
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");
+	}
+
+	private void toggleAllLists()
+	{
+		final boolean paused = !dropListManager.isPaused();
+		panel.setPaused(paused);
+		// The panel may be closed
+		clientThread.invoke(() ->
+		{
+			if (client.getGameState() == GameState.LOGGED_IN)
+			{
+				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", "Drop lists are now " + (paused ? "off." : "on."), null);
+			}
+		});
 	}
 
 	@Provides
@@ -89,7 +162,10 @@ public class DropListsPlugin extends Plugin
 	@Subscribe
 	public void onProfileChanged(ProfileChanged event)
 	{
-		clientThread.invokeLater(() ->
+		leftClickTracker.clear();
+		clientThread.invoke(overlay::clearCache);
+		// The lists and the panel belong to the Swing EDT
+		SwingUtilities.invokeLater(() ->
 		{
 			dropListManager.load();
 			panel.reload();
@@ -97,10 +173,52 @@ public class DropListsPlugin extends Plugin
 	}
 
 	@Subscribe
+	public void onConfigChanged(ConfigChanged event)
+	{
+		// Resetting the plugin's settings turns the lists back on
+		if (event.getGroup().equals(DropListsConfig.CONFIG_GROUP))
+		{
+			if (event.getKey().equals(DropListsConfig.PAUSED_KEY))
+			{
+				SwingUtilities.invokeLater(panel::refreshPaused);
+			}
+			else if (event.getKey().equals(DropListsConfig.VALUE_WARNING_KEY))
+			{
+				SwingUtilities.invokeLater(panel::refreshEditorRows);
+			}
+		}
+		else if (event.getGroup().equals(LeftClickTracker.SWAPPER_CONFIG_GROUP)
+			&& LeftClickTracker.isRelevantSwapperKey(event.getKey()))
+		{
+			leftClickTracker.invalidateSwapperConfig();
+			SwingUtilities.invokeLater(panel::refreshLeftClicks);
+		}
+	}
+
+	@Subscribe
+	public void onPluginChanged(PluginChanged event)
+	{
+		leftClickTracker.clear();
+		SwingUtilities.invokeLater(panel::refreshLeftClicks);
+	}
+
+	@Subscribe
+	public void onGameStateChanged(GameStateChanged event)
+	{
+		// Members items lose their options on free worlds
+		if (event.getGameState() == GameState.LOGGED_IN)
+		{
+			overlay.clearCache();
+			leftClickTracker.clearItems();
+		}
+	}
+
+	@Subscribe
 	public void onMenuOpened(MenuOpened event)
 	{
-		final String listId = panel.getSelectedListId();
-		if (listId == null)
+		final String openListId = panel.getSelectedListId();
+		final boolean showLists = !config.menuNeedsShift() || client.isKeyPressed(KeyCode.KC_SHIFT);
+		if (openListId == null && !showLists)
 		{
 			return;
 		}
@@ -109,18 +227,13 @@ public class DropListsPlugin extends Plugin
 		for (int idx = entries.length - 1; idx >= 0; idx--)
 		{
 			MenuEntry entry = entries[idx];
+			if (entry.getIdentifier() != 10 || !"Examine".equals(entry.getOption()))
+			{
+				continue;
+			}
+
 			Widget widget = entry.getWidget();
-			if (widget == null)
-			{
-				continue;
-			}
-
-			if (WidgetUtil.componentToInterface(widget.getId()) != InterfaceID.INVENTORY)
-			{
-				continue;
-			}
-
-			if (!"Examine".equals(entry.getOption()) || entry.getIdentifier() != 10)
+			if (widget == null || WidgetUtil.componentToInterface(widget.getId()) != InterfaceID.INVENTORY)
 			{
 				continue;
 			}
@@ -135,26 +248,62 @@ public class DropListsPlugin extends Plugin
 				continue;
 			}
 
-			final int finalItemId = itemId;
-			String target = entry.getTarget();
-
-			if (dropListManager.listContainsItem(listId, itemId))
-			{
-				client.createMenuEntry(idx)
-					.setOption("Remove from drop list")
-					.setTarget(target)
-					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.removeItemFromInventory(finalItemId));
-			}
-			else
-			{
-				client.createMenuEntry(idx)
-					.setOption("Add to drop list")
-					.setTarget(target)
-					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.addItemFromInventory(finalItemId));
-			}
+			// Lists hold un-noted ids
+			addMenuEntries(idx, dropListManager.canonicalize(itemId), entry.getTarget(), openListId, showLists);
 			break;
+		}
+	}
+
+	private void addMenuEntries(int idx, int itemId, String target, String openListId, boolean showLists)
+	{
+		List<DropList> lists = dropListManager.getSnapshot();
+		// While a list is being edited, its entry is right in the menu
+		if (openListId != null)
+		{
+			for (DropList list : lists)
+			{
+				if (list.getId().equals(openListId))
+				{
+					boolean listed = list.getItemIds().contains(itemId);
+					client.getMenu().createMenuEntry(idx)
+						.setOption(listed ? "Remove from drop list" : "Add to drop list")
+						.setTarget(target)
+						.setType(MenuAction.RUNELITE)
+						.onClick(e -> toggleItem(list.getId(), itemId, listed));
+					break;
+				}
+			}
+		}
+
+		if (showLists && !lists.isEmpty())
+		{
+			Menu submenu = client.getMenu().createMenuEntry(idx)
+				.setOption("Drop lists")
+				.setTarget(target)
+				.setType(MenuAction.RUNELITE)
+				.createSubMenu();
+			for (DropList list : lists)
+			{
+				boolean listed = list.getItemIds().contains(itemId);
+				// Index 0 is the bottom, so this keeps the lists in order
+				submenu.createMenuEntry(0)
+					.setOption(listed ? "Remove from" : "Add to")
+					.setTarget(ColorUtil.wrapWithColorTag(Text.escapeJagex(list.getName()), JagexColors.MENU_TARGET))
+					.setType(MenuAction.RUNELITE)
+					.onClick(e -> toggleItem(list.getId(), itemId, listed));
+			}
+		}
+	}
+
+	private void toggleItem(String listId, int itemId, boolean listed)
+	{
+		if (listed)
+		{
+			panel.removeItem(listId, itemId);
+		}
+		else
+		{
+			panel.addItem(listId, itemId);
 		}
 	}
 }

@@ -1,10 +1,11 @@
 package com.droplists;
 
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.Menu;
@@ -15,46 +16,78 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetUtil;
 import net.runelite.client.eventbus.Subscribe;
-import net.runelite.client.game.ItemVariationMapping;
 import net.runelite.client.util.Text;
 
 @Slf4j
 @Singleton
 class MenuEntrySwapService
 {
+	private static final int[] EMPTY_IDS = new int[0];
+
 	@Inject
 	private Client client;
 
 	// Written on the Swing EDT (via applyActiveItems/clearAll) and read on the
-	// client thread every tick in onPostMenuSort. Swapped atomically as an
-	// immutable snapshot so reads never need to lock.
+	// client thread every frame in onPostMenuSort and DropListsOverlay. Swapped
+	// atomically as immutable snapshots so reads never need to lock or box.
+	@Getter
 	private volatile Set<Integer> activeItemIds = Collections.emptySet();
+	private volatile int[] activeItemIdsArray = EMPTY_IDS;
 
 	void applyActiveItems(Set<Integer> itemIds)
 	{
-		Set<Integer> mapped = new HashSet<>();
-		for (Integer itemId : itemIds)
+		if (itemIds.equals(activeItemIds))
 		{
-			mapped.add(ItemVariationMapping.map(itemId));
+			return;
 		}
-		activeItemIds = Collections.unmodifiableSet(mapped);
+
+		// Match exact items only. ItemVariationMapping would also group potion doses,
+		// charges and poisoned weapons, putting Drop on items that were never listed.
+		if (itemIds.isEmpty())
+		{
+			activeItemIds = Collections.emptySet();
+			activeItemIdsArray = EMPTY_IDS;
+			log.debug("Active drop-swap items cleared");
+			return;
+		}
+
+		int[] sorted = new int[itemIds.size()];
+		int idx = 0;
+		for (Integer id : itemIds)
+		{
+			sorted[idx++] = id;
+		}
+		Arrays.sort(sorted);
+
+		activeItemIds = Collections.unmodifiableSet(itemIds);
+		activeItemIdsArray = sorted;
 		log.debug("Active drop-swap items: {}", activeItemIds);
 	}
 
 	void clearAll()
 	{
 		activeItemIds = Collections.emptySet();
+		activeItemIdsArray = EMPTY_IDS;
+	}
+
+	boolean hasActiveItems()
+	{
+		return activeItemIdsArray.length > 0;
 	}
 
 	boolean isActive(int itemId)
 	{
-		return activeItemIds.contains(ItemVariationMapping.map(itemId));
+		int[] active = this.activeItemIdsArray;
+		return active.length > 0 && Arrays.binarySearch(active, itemId) >= 0;
 	}
 
-	@Subscribe
+	// Runs ahead of default-priority swappers (including RuneLite's Menu Entry Swapper)
+	// so explicit per-item swaps and Shift-click overrides cleanly take precedence.
+	@Subscribe(priority = 1)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
-		if (client.isMenuOpen() || activeItemIds.isEmpty())
+		final int[] active = this.activeItemIdsArray;
+		if (active.length == 0 || client.isMenuOpen() || client.isWidgetSelected())
 		{
 			return;
 		}
@@ -66,9 +99,30 @@ class MenuEntrySwapService
 			return;
 		}
 
+		final int last = entries.length - 1;
 		for (int i = 0; i < entries.length; i++)
 		{
 			MenuEntry entry = entries[i];
+			MenuAction type = entry.getType();
+			if (type != MenuAction.CC_OP && type != MenuAction.CC_OP_LOW_PRIORITY)
+			{
+				continue;
+			}
+
+			String option = entry.getOption();
+			if (option == null)
+			{
+				continue;
+			}
+			if (option.indexOf('<') != -1)
+			{
+				option = Text.removeTags(option);
+			}
+			if (!"Drop".equalsIgnoreCase(option))
+			{
+				continue;
+			}
+
 			Widget widget = entry.getWidget();
 			if (widget == null || WidgetUtil.componentToInterface(widget.getId()) != InterfaceID.INVENTORY)
 			{
@@ -76,24 +130,20 @@ class MenuEntrySwapService
 			}
 
 			int itemId = widget.getItemId();
-			if (itemId <= 0 || !isActive(itemId))
-			{
-				continue;
-			}
-
-			if (!"Drop".equalsIgnoreCase(Text.removeTags(entry.getOption())))
+			if (itemId <= 0 || Arrays.binarySearch(active, itemId) < 0)
 			{
 				continue;
 			}
 
 			// Drop is op4/op5 which are CC_OP_LOW_PRIORITY, making them right-click only.
 			// Promote to CC_OP so it can become the left-click action.
-			if (entry.getType() == MenuAction.CC_OP_LOW_PRIORITY)
+			boolean modified = false;
+			if (type == MenuAction.CC_OP_LOW_PRIORITY)
 			{
 				entry.setType(MenuAction.CC_OP);
+				modified = true;
 			}
 
-			int last = entries.length - 1;
 			if (i != last)
 			{
 				MenuEntry topEntry = entries[last];
@@ -104,9 +154,13 @@ class MenuEntrySwapService
 
 				entries[i] = topEntry;
 				entries[last] = entry;
+				modified = true;
 			}
 
-			menu.setMenuEntries(entries);
+			if (modified)
+			{
+				menu.setMenuEntries(entries);
+			}
 			return;
 		}
 	}

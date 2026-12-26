@@ -4,638 +4,385 @@ import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.Graphics2D;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.RenderingHints;
-import java.awt.Toolkit;
-import java.awt.datatransfer.DataFlavor;
-import java.awt.datatransfer.StringSelection;
-import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.function.Consumer;
 import javax.inject.Inject;
-import lombok.extern.slf4j.Slf4j;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JMenuItem;
 import javax.swing.JPanel;
-import javax.swing.JPopupMenu;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
-import net.runelite.api.Client;
-import net.runelite.api.Item;
-import net.runelite.api.ItemContainer;
-import net.runelite.api.gameval.InventoryID;
-import net.runelite.client.callback.ClientThread;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
-import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
-import net.runelite.http.api.item.ItemPrice;
+import net.runelite.client.util.SwingUtil;
 
-@Slf4j
+/**
+ * The side panel, showing either all lists or the editor of one list.
+ */
 class DropListsPanel extends PluginPanel
 {
-	private enum View
-	{
-		OVERVIEW,
-		EDITOR
-	}
-
 	private static final Color CHECK_COLOR = new Color(218, 165, 32);
 	private static final Icon UNCHECKED_ICON = checkboxIcon(false);
 	private static final Icon CHECKED_ICON = checkboxIcon(true);
+	private static final Border PANEL_BORDER = new EmptyBorder(10, 10, 10, 10);
+	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
+	private static final Insets ACTION_BUTTON_MARGIN = new Insets(2, 8, 2, 8);
+	private static Font cachedLabelFont;
+	private static Dimension cachedLabelSize;
 
 	private final DropListManager dropListManager;
+	private final ItemLookup itemLookup;
+	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
-	private final Client client;
-	private final ClientThread clientThread;
-
-	private View view = View.OVERVIEW;
-	private String selectedListId;
-	private boolean panelActive;
 
 	private final JPanel contentPanel = new JPanel(new BorderLayout());
+	private final JPanel status = new JPanel(new BorderLayout(6, 0));
 
-	private final JTextField listNameField = new JTextField();
-	private final JTextArea itemsArea = new JTextArea(8, 1);
+	// The open editor, or null while all lists are shown
+	private EditorView editor;
+	private ListsView listsView;
+
+	// The list open in the editor. Read on the client thread when a menu opens.
+	private volatile String selectedListId;
 
 	@Inject
-	DropListsPanel(DropListManager dropListManager, ItemManager itemManager, Client client, ClientThread clientThread)
+	DropListsPanel(DropListManager dropListManager, ItemLookup itemLookup, LeftClickTracker leftClickTracker,
+		ItemManager itemManager)
 	{
 		super(false);
 		this.dropListManager = dropListManager;
+		this.itemLookup = itemLookup;
+		this.leftClickTracker = leftClickTracker;
 		this.itemManager = itemManager;
-		this.client = client;
-		this.clientThread = clientThread;
 
 		setLayout(new BorderLayout());
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
-		setBorder(new EmptyBorder(10, 10, 10, 10));
+		setBorder(PANEL_BORDER);
 
 		contentPanel.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		add(contentPanel, BorderLayout.CENTER);
 
-		rebuild();
-	}
+		status.setOpaque(false);
 
-	boolean isPanelActive()
-	{
-		return panelActive;
+		showLists();
 	}
 
 	String getSelectedListId()
 	{
-		return view == View.EDITOR ? selectedListId : null;
+		return selectedListId;
 	}
 
+	boolean isOpen(EditorView view)
+	{
+		return editor == view;
+	}
+
+	/** Shows the lists of a newly loaded profile. */
 	void reload()
 	{
-		if (selectedListId != null && dropListManager.getLists().stream().noneMatch(l -> l.getId().equals(selectedListId)))
+		if (listsView != null)
 		{
-			selectedListId = null;
-			view = View.OVERVIEW;
+			listsView.resetLeftClicks();
 		}
-		rebuild();
-	}
-
-	@Override
-	public void onActivate()
-	{
-		panelActive = true;
+		showLists();
 	}
 
 	@Override
 	public void onDeactivate()
 	{
-		panelActive = false;
-		if (view == View.EDITOR)
+		if (editor != null)
 		{
-			saveItems();
-			showOverview();
+			closeEditor();
 		}
 	}
 
-	private void rebuild()
+	void createList()
 	{
-		contentPanel.removeAll();
-		if (view == View.EDITOR && selectedListId != null)
+		openEditor(dropListManager.createList("New list").getId());
+		editor.focusName();
+	}
+
+	void openEditor(String listId)
+	{
+		DropList list = dropListManager.findList(listId).orElseThrow();
+		clearStatus();
+		selectedListId = listId;
+		editor = new EditorView(this, dropListManager, itemLookup, leftClickTracker, itemManager, list);
+		show(editor);
+		editor.focusSearch();
+	}
+
+	void closeEditor()
+	{
+		editor.saveName();
+		showLists();
+	}
+
+	private void showLists()
+	{
+		clearStatus();
+		editor = null;
+		selectedListId = null;
+		if (listsView == null)
 		{
-			contentPanel.add(buildEditorView(), BorderLayout.CENTER);
+			listsView = new ListsView(this, dropListManager,
+				new LeftClicksView(dropListManager, leftClickTracker, itemManager));
 		}
 		else
 		{
-			contentPanel.add(buildOverviewView(), BorderLayout.CENTER);
+			listsView.attachStatus();
+			listsView.selectListsTab();
+			listsView.refresh();
 		}
+		show(listsView);
+	}
+
+	private void show(JPanel view)
+	{
+		contentPanel.removeAll();
+		contentPanel.add(view, BorderLayout.CENTER);
 		contentPanel.revalidate();
 		contentPanel.repaint();
 	}
 
-	private JPanel buildOverviewView()
+	/** Turns all lists off, or back on as they were. */
+	void setPaused(boolean paused)
 	{
-		JPanel wrapper = new JPanel(new BorderLayout(0, 8));
-		wrapper.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		JPanel header = new JPanel(new BorderLayout(0, 8));
-		header.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		JLabel title = new JLabel("Drop Lists");
-		title.setForeground(Color.WHITE);
-
-		JButton newListButton = new JButton("New list");
-		newListButton.addActionListener(e ->
-		{
-			DropList list = dropListManager.createList("New list");
-			openEditor(list.getId());
-		});
-
-		JButton importButton = new JButton("Import list");
-		importButton.setToolTipText("Create a list from copied clipboard data");
-		importButton.addActionListener(e -> importListFromClipboard());
-
-		JPanel buttons = new JPanel(new DynamicGridLayout(0, 1, 0, 4));
-		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		buttons.add(newListButton);
-		buttons.add(importButton);
-
-		header.add(title, BorderLayout.NORTH);
-		header.add(buttons, BorderLayout.SOUTH);
-
-		JPanel listsContainer = new JPanel(new DynamicGridLayout(0, 1, 0, 4));
-		listsContainer.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		for (DropList list : dropListManager.getLists())
-		{
-			listsContainer.add(buildOverviewRow(list));
-		}
-
-		if (dropListManager.getLists().isEmpty())
-		{
-			JLabel empty = new JLabel("No lists yet. Create one to get started.");
-			empty.setFont(FontManager.getRunescapeSmallFont());
-			empty.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-			listsContainer.add(empty);
-		}
-
-		JPanel north = new JPanel(new BorderLayout());
-		north.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		north.add(listsContainer, BorderLayout.NORTH);
-
-		JScrollPane scrollPane = new JScrollPane(north);
-		scrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
-		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-
-		wrapper.add(header, BorderLayout.NORTH);
-		wrapper.add(scrollPane, BorderLayout.CENTER);
-		return wrapper;
+		dropListManager.setPaused(paused);
+		refreshPaused();
 	}
 
-	private JPanel buildOverviewRow(DropList list)
+	void refreshPaused()
 	{
-		JPanel row = new JPanel(new BorderLayout(6, 0));
-		row.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		row.setBorder(new EmptyBorder(2, 6, 2, 6));
+		dropListManager.publishLists();
+		if (editor == null)
+		{
+			listsView.refresh();
+			listsView.refreshLeftClicks();
+		}
+		else
+		{
+			editor.refreshToggle();
+			editor.refreshOverrides();
+		}
+	}
 
-		int itemCount = list.getItemIds().size();
-		JButton editButton = new JButton("<html><b>" + escape(list.getName()) + "</b><br>"
-			+ itemCount + (itemCount == 1 ? " item" : " items") + "</html>");
-		editButton.setHorizontalAlignment(SwingConstants.LEFT);
-		editButton.setBackground(ColorScheme.DARK_GRAY_HOVER_COLOR);
-		editButton.setFocusPainted(false);
-		editButton.setContentAreaFilled(false);
-		editButton.setOpaque(false);
-		editButton.setBorder(BorderFactory.createCompoundBorder(
-			BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR, 1),
-			new EmptyBorder(4, 6, 4, 6)));
-		editButton.setToolTipText("Edit this list's items");
-		editButton.addActionListener(e -> openEditor(list.getId()));
-		editButton.addMouseListener(new java.awt.event.MouseAdapter()
+	/** Must be called when the left-click of items may have changed other than through the lists. */
+	void refreshLeftClicks()
+	{
+		if (editor == null)
+		{
+			listsView.refreshLeftClicks();
+		}
+		else
+		{
+			editor.refreshOverrides();
+		}
+	}
+
+	/** Redraws the open editor rows when display settings such as value warning change. */
+	void refreshEditorRows()
+	{
+		if (editor != null)
+		{
+			editor.refreshRows();
+		}
+	}
+
+	/** The message shown in whichever view is open. */
+	JComponent getStatus()
+	{
+		return status;
+	}
+
+	void clearStatus()
+	{
+		status.removeAll();
+		status.setVisible(false);
+	}
+
+	void showError(String message)
+	{
+		showStatus(message, ColorScheme.PROGRESS_ERROR_COLOR, 135, null);
+	}
+
+	void showMessage(String message)
+	{
+		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 135, null);
+	}
+
+	void showMessage(String message, String actionName, Runnable action)
+	{
+		JButton button = new JButton(actionName);
+		button.setMargin(ACTION_BUTTON_MARGIN);
+		button.addActionListener(e ->
+		{
+			clearStatus();
+			action.run();
+		});
+		// Leave room for the button
+		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 90, button);
+	}
+
+	private void showStatus(String message, Color color, int width, JButton actionButton)
+	{
+		clearStatus();
+		// The fixed width makes the label wrap instead of being cut off
+		JLabel label = createSmallLabel("<html><body style='width: " + width + "px'>" + escape(message) + "</body></html>");
+		label.setForeground(color);
+
+		JButton dismissButton = new JButton("×");
+		SwingUtil.removeButtonDecorations(dismissButton);
+		dismissButton.setFont(FontManager.getRunescapeBoldFont());
+		dismissButton.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		dismissButton.setPreferredSize(new Dimension(20, 20));
+		dismissButton.setBorder(EMPTY_BORDER);
+		// Keep the cursor in the search box
+		dismissButton.setFocusable(false);
+		dismissButton.setToolTipText("Dismiss");
+		dismissButton.addActionListener(e -> clearStatus());
+
+		// Keeps the buttons at their own height next to a message of several lines
+		JPanel buttons = new JPanel(new GridBagLayout());
+		buttons.setOpaque(false);
+		if (actionButton != null)
+		{
+			buttons.add(actionButton);
+		}
+		buttons.add(dismissButton);
+
+		status.add(label, BorderLayout.CENTER);
+		status.add(buttons, BorderLayout.EAST);
+		status.setVisible(true);
+		status.revalidate();
+	}
+
+	/** Safe to call from any thread. */
+	void addItem(String listId, int itemId)
+	{
+		SwingUtilities.invokeLater(() -> updateItems(listId, List.of(), List.of(itemId)));
+	}
+
+	/** Safe to call from any thread. */
+	void removeItem(String listId, int itemId)
+	{
+		SwingUtilities.invokeLater(() -> updateItems(listId, List.of(itemId), List.of()));
+	}
+
+	void updateItems(String listId, List<Integer> removed, List<Integer> added)
+	{
+		dropListManager.updateItems(listId, removed, added);
+		if (editor == null)
+		{
+			listsView.refresh();
+			listsView.refreshLeftClicks();
+		}
+		else if (listId.equals(selectedListId))
+		{
+			editor.itemsUpdated(removed, added);
+		}
+	}
+
+	static JCheckBox createCheckBox(boolean selected, String tooltip, Consumer<Boolean> onToggle)
+	{
+		JCheckBox checkBox = new JCheckBox();
+		checkBox.setOpaque(false);
+		checkBox.setIcon(UNCHECKED_ICON);
+		checkBox.setSelectedIcon(CHECKED_ICON);
+		checkBox.setSelected(selected);
+		checkBox.setToolTipText(tooltip);
+		checkBox.addActionListener(e -> onToggle.accept(checkBox.isSelected()));
+		return checkBox;
+	}
+
+	static void styleField(JTextField field)
+	{
+		field.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		field.setForeground(Color.WHITE);
+		field.setCaretColor(Color.WHITE);
+	}
+
+	static JTextField createSearchField(String placeholder, Runnable onChange)
+	{
+		JTextField field = new JTextField();
+		styleField(field);
+		field.putClientProperty("JTextField.placeholderText", placeholder);
+		field.putClientProperty("JTextField.showClearButton", true);
+		field.getDocument().addDocumentListener(new DocumentListener()
 		{
 			@Override
-			public void mouseEntered(java.awt.event.MouseEvent e)
+			public void insertUpdate(DocumentEvent e)
 			{
-				editButton.setContentAreaFilled(true);
+				onChange.run();
 			}
 
 			@Override
-			public void mouseExited(java.awt.event.MouseEvent e)
+			public void removeUpdate(DocumentEvent e)
 			{
-				editButton.setContentAreaFilled(false);
+				onChange.run();
+			}
+
+			@Override
+			public void changedUpdate(DocumentEvent e)
+			{
 			}
 		});
+		return field;
+	}
 
-		JCheckBox enabledBox = new JCheckBox();
-		enabledBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		enabledBox.setOpaque(false);
-		enabledBox.setIcon(UNCHECKED_ICON);
-		enabledBox.setSelectedIcon(CHECKED_ICON);
-		enabledBox.setSelected(list.isEnabled());
-		enabledBox.setToolTipText("Toggle left-click drop on/off");
-		enabledBox.addActionListener(e -> dropListManager.setListEnabled(list.getId(), enabledBox.isSelected()));
-
-		JPopupMenu popupMenu = new JPopupMenu();
-		JMenuItem copyItem = new JMenuItem("Copy list");
-		copyItem.addActionListener(e -> copyListToClipboard(list.getId()));
-
-		JMenuItem deleteItem = new JMenuItem("Delete list");
-		deleteItem.addActionListener(e ->
+	/** A label for text that can be long: it is cut off instead of widening the panel. */
+	static JLabel createNameLabel(String name)
+	{
+		JLabel label = new JLabel();
+		// Names are user input, show them as typed
+		label.putClientProperty("html.disable", Boolean.TRUE);
+		label.setText(name);
+		label.setForeground(Color.WHITE);
+		Font font = label.getFont();
+		if (font != null)
 		{
-			dropListManager.deleteList(list.getId());
-			if (list.getId().equals(selectedListId))
+			if (font != cachedLabelFont || cachedLabelSize == null)
 			{
-				selectedListId = null;
+				cachedLabelFont = font;
+				cachedLabelSize = new Dimension(0, label.getFontMetrics(font).getHeight());
 			}
-			rebuild();
-		});
-		popupMenu.add(copyItem);
-		popupMenu.add(deleteItem);
-		row.setComponentPopupMenu(popupMenu);
-		editButton.setComponentPopupMenu(popupMenu);
-
-		row.add(enabledBox, BorderLayout.WEST);
-		row.add(editButton, BorderLayout.CENTER);
-		return row;
+			label.setPreferredSize(cachedLabelSize);
+		}
+		else
+		{
+			label.setPreferredSize(new Dimension(0, label.getPreferredSize().height));
+		}
+		return label;
 	}
 
-	private JPanel buildEditorView()
+	static JLabel createSmallLabel(String text)
 	{
-		JPanel wrapper = new JPanel(new BorderLayout(0, 8));
-		wrapper.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		DropList list = dropListManager.getLists().stream()
-			.filter(l -> l.getId().equals(selectedListId))
-			.findFirst()
-			.orElse(null);
-
-		if (list == null)
-		{
-			showOverview();
-			return wrapper;
-		}
-
-		JPanel header = new JPanel(new BorderLayout(6, 0));
-		header.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		JButton backButton = new JButton("<");
-		backButton.setPreferredSize(new Dimension(32, 24));
-		backButton.setToolTipText("Back to lists");
-		backButton.addActionListener(e ->
-		{
-			saveItems();
-			showOverview();
-		});
-
-		JCheckBox enabledBox = new JCheckBox();
-		enabledBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		enabledBox.setOpaque(false);
-		enabledBox.setIcon(UNCHECKED_ICON);
-		enabledBox.setSelectedIcon(CHECKED_ICON);
-		enabledBox.setSelected(list.isEnabled());
-		enabledBox.setToolTipText("Toggle left-click drop on/off");
-		enabledBox.addActionListener(e -> dropListManager.setListEnabled(list.getId(), enabledBox.isSelected()));
-
-		JLabel toggleLabel = new JLabel("Toggle left-click drop on/off");
-		toggleLabel.setFont(FontManager.getRunescapeSmallFont());
-		toggleLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-
-		JPanel togglePanel = new JPanel(new BorderLayout(4, 0));
-		togglePanel.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		togglePanel.add(toggleLabel, BorderLayout.WEST);
-		togglePanel.add(enabledBox, BorderLayout.EAST);
-
-		header.add(backButton, BorderLayout.WEST);
-		header.add(togglePanel, BorderLayout.EAST);
-
-		JPanel body = new JPanel(new DynamicGridLayout(0, 1, 0, 6));
-		body.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		listNameField.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		listNameField.setForeground(Color.WHITE);
-		listNameField.setCaretColor(Color.WHITE);
-		listNameField.setText(list.getName());
-		removeListeners(listNameField);
-		listNameField.addActionListener(e -> saveListName());
-		listNameField.addFocusListener(new NameFocusListener());
-
-		itemsArea.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		itemsArea.setForeground(Color.WHITE);
-		itemsArea.setCaretColor(Color.WHITE);
-		itemsArea.setLineWrap(true);
-		itemsArea.setWrapStyleWord(true);
-		itemsArea.setBorder(new EmptyBorder(4, 6, 4, 6));
-		itemsArea.setText("");
-		removeFocusListeners(itemsArea);
-		itemsArea.addFocusListener(new ItemsFocusListener());
-		loadItemsText(list.getId());
-
-		JLabel nameLabel = new JLabel("List name");
-		nameLabel.setFont(FontManager.getRunescapeSmallFont());
-		nameLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-
-		JLabel itemsLabel = new JLabel("Items (comma separated)");
-		itemsLabel.setFont(FontManager.getRunescapeSmallFont());
-		itemsLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-
-		JLabel hint = new JLabel("<html>Type item names separated by commas.<br>Or right-click inventory items to append.</html>");
-		hint.setFont(FontManager.getRunescapeSmallFont());
-		hint.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-
-		body.add(nameLabel);
-		body.add(listNameField);
-		body.add(itemsLabel);
-
-		JScrollPane itemsScroll = new JScrollPane(itemsArea);
-		itemsScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		itemsScroll.setPreferredSize(new Dimension(PANEL_WIDTH, 160));
-
-		JPanel bottom = new JPanel(new DynamicGridLayout(0, 1, 0, 6));
-		bottom.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		bottom.add(hint);
-
-		JPanel center = new JPanel(new BorderLayout(0, 6));
-		center.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		center.add(body, BorderLayout.NORTH);
-		center.add(itemsScroll, BorderLayout.CENTER);
-		center.add(bottom, BorderLayout.SOUTH);
-
-		wrapper.add(header, BorderLayout.NORTH);
-		wrapper.add(center, BorderLayout.CENTER);
-		return wrapper;
+		JLabel label = new JLabel(text);
+		label.setFont(FontManager.getRunescapeSmallFont());
+		label.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		return label;
 	}
 
-	private void openEditor(String listId)
-	{
-		selectedListId = listId;
-		view = View.EDITOR;
-		rebuild();
-		SwingUtilities.invokeLater(itemsArea::requestFocusInWindow);
-	}
-
-	private void showOverview()
-	{
-		view = View.OVERVIEW;
-		rebuild();
-	}
-
-	private void copyListToClipboard(String listId)
-	{
-		String data = dropListManager.exportList(listId);
-		if (data == null)
-		{
-			return;
-		}
-
-		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(data), null);
-	}
-
-	private void importListFromClipboard()
-	{
-		String data;
-		try
-		{
-			data = (String) Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
-		}
-		catch (UnsupportedFlavorException | IOException ex)
-		{
-			log.debug("Failed to read clipboard for list import", ex);
-			return;
-		}
-
-		if (data == null || data.trim().isEmpty())
-		{
-			return;
-		}
-
-		DropList created = dropListManager.importList(data.trim());
-		if (created != null)
-		{
-			openEditor(created.getId());
-		}
-	}
-
-	private void saveListName()
-	{
-		if (selectedListId == null)
-		{
-			return;
-		}
-
-		String name = listNameField.getText().trim();
-		if (name.isEmpty())
-		{
-			return;
-		}
-
-		dropListManager.renameList(selectedListId, name);
-	}
-
-	private void saveItems()
-	{
-		if (selectedListId == null)
-		{
-			return;
-		}
-
-		final String listId = selectedListId;
-		final String raw = itemsArea.getText();
-
-		clientThread.invoke(() ->
-		{
-			List<Integer> resolved = new ArrayList<>();
-			List<String> displayNames = new ArrayList<>();
-
-			for (String token : raw.split(","))
-			{
-				String name = token.trim();
-				if (name.isEmpty())
-				{
-					continue;
-				}
-
-				Integer itemId = resolveItemId(name);
-				if (itemId == null)
-				{
-					continue;
-				}
-
-				int canonicalId = itemManager.canonicalize(itemId);
-				if (resolved.contains(canonicalId))
-				{
-					continue;
-				}
-
-				resolved.add(canonicalId);
-				String canonicalName = itemManager.getItemComposition(canonicalId).getName();
-				displayNames.add(canonicalName != null ? canonicalName : name);
-			}
-
-			final String displayText = String.join(", ", displayNames);
-
-			SwingUtilities.invokeLater(() ->
-			{
-				if (!listId.equals(selectedListId))
-				{
-					return;
-				}
-
-				dropListManager.setItems(listId, resolved);
-				itemsArea.setText(displayText);
-			});
-		});
-	}
-
-	private void loadItemsText(String listId)
-	{
-		clientThread.invoke(() ->
-		{
-			DropList list = dropListManager.getLists().stream()
-				.filter(l -> l.getId().equals(listId))
-				.findFirst()
-				.orElse(null);
-			if (list == null)
-			{
-				return;
-			}
-
-			final String text = list.getItemIds().stream()
-				.map(id -> itemManager.getItemComposition(id).getName())
-				.filter(name -> name != null)
-				.collect(Collectors.joining(", "));
-
-			SwingUtilities.invokeLater(() ->
-			{
-				if (listId.equals(selectedListId))
-				{
-					itemsArea.setText(text);
-				}
-			});
-		});
-	}
-
-	private Integer resolveItemId(String query)
-	{
-		String lowerQuery = query.toLowerCase();
-
-		ItemContainer inventory = client.getItemContainer(InventoryID.INV);
-		if (inventory != null)
-		{
-			for (Item item : inventory.getItems())
-			{
-				if (item.getId() <= 0)
-				{
-					continue;
-				}
-
-				int itemId = itemManager.canonicalize(item.getId());
-				String name = itemManager.getItemComposition(itemId).getName();
-				if (name != null && name.equalsIgnoreCase(query))
-				{
-					return itemId;
-				}
-			}
-		}
-
-		List<ItemPrice> matches = new ArrayList<>();
-		for (ItemPrice itemPrice : itemManager.search(query))
-		{
-			if (itemPrice.getName() != null && itemPrice.getName().equalsIgnoreCase(query))
-			{
-				return itemManager.canonicalize(itemPrice.getId());
-			}
-			matches.add(itemPrice);
-		}
-
-		List<ItemPrice> contains = new ArrayList<>();
-		for (ItemPrice itemPrice : matches)
-		{
-			if (itemPrice.getName() != null && itemPrice.getName().toLowerCase().contains(lowerQuery))
-			{
-				contains.add(itemPrice);
-			}
-		}
-
-		if (contains.size() == 1)
-		{
-			return itemManager.canonicalize(contains.get(0).getId());
-		}
-
-		return null;
-	}
-
-	void removeItemFromInventory(int itemId)
-	{
-		if (selectedListId == null || view != View.EDITOR)
-		{
-			return;
-		}
-
-		final String listId = selectedListId;
-		dropListManager.removeItem(listId, itemId);
-		loadItemsText(listId);
-	}
-
-	void addItemFromInventory(int itemId)
-	{
-		if (selectedListId == null || view != View.EDITOR)
-		{
-			return;
-		}
-
-		final String name = dropListManager.getItemName(itemId);
-		if (name == null)
-		{
-			return;
-		}
-
-		SwingUtilities.invokeLater(() ->
-		{
-			String current = itemsArea.getText().trim();
-			if (current.isEmpty())
-			{
-				itemsArea.setText(name);
-			}
-			else
-			{
-				itemsArea.setText(current + ", " + name);
-			}
-			saveItems();
-		});
-	}
-
-	private static String escape(String text)
+	static String escape(String text)
 	{
 		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-	}
-
-	private static void removeListeners(JTextField field)
-	{
-		for (java.awt.event.ActionListener al : field.getActionListeners())
-		{
-			field.removeActionListener(al);
-		}
-		removeFocusListeners(field);
-	}
-
-	private static void removeFocusListeners(java.awt.Component component)
-	{
-		for (java.awt.event.FocusListener fl : component.getFocusListeners())
-		{
-			if (fl instanceof NameFocusListener || fl instanceof ItemsFocusListener)
-			{
-				component.removeFocusListener(fl);
-			}
-		}
 	}
 
 	private static Icon checkboxIcon(boolean checked)
@@ -659,23 +406,5 @@ class DropListsPanel extends PluginPanel
 
 		g.dispose();
 		return new ImageIcon(image);
-	}
-
-	private final class NameFocusListener extends java.awt.event.FocusAdapter
-	{
-		@Override
-		public void focusLost(java.awt.event.FocusEvent e)
-		{
-			saveListName();
-		}
-	}
-
-	private final class ItemsFocusListener extends java.awt.event.FocusAdapter
-	{
-		@Override
-		public void focusLost(java.awt.event.FocusEvent e)
-		{
-			saveItems();
-		}
 	}
 }
