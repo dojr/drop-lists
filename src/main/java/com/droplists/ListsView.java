@@ -47,6 +47,7 @@ class ListsView extends JPanel
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
 	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
+	private final JLabel emptyLabel = DropListsPanel.createSmallLabel("No lists yet. Create one to get started.");
 
 	ListsView(DropListsPanel panel, DropListManager dropListManager)
 	{
@@ -104,24 +105,34 @@ class ListsView extends JPanel
 
 	private JScrollPane buildLists()
 	{
+		rows.addDragListener(row -> dropListManager.sortLists(
+			Arrays.stream(rows.getComponents()).map(Component::getName).collect(Collectors.toList())));
+		refresh();
+
 		JPanel north = new JPanel(new BorderLayout());
 		north.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		if (dropListManager.getLists().isEmpty())
-		{
-			north.add(DropListsPanel.createSmallLabel("No lists yet. Create one to get started."), BorderLayout.NORTH);
-		}
-		else
-		{
-			dropListManager.getLists().forEach(list -> rows.add(buildRow(list)));
-			rows.addDragListener(row -> dropListManager.sortLists(
-				Arrays.stream(rows.getComponents()).map(Component::getName).collect(Collectors.toList())));
-			north.add(rows, BorderLayout.NORTH);
-		}
+		north.add(emptyLabel, BorderLayout.NORTH);
+		north.add(rows, BorderLayout.CENTER);
 
-		JScrollPane scrollPane = new JScrollPane(north);
+		// Without this, the rows would stretch to fill the panel
+		JPanel top = new JPanel(new BorderLayout());
+		top.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		top.add(north, BorderLayout.NORTH);
+
+		JScrollPane scrollPane = new JScrollPane(top);
 		scrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
 		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 		return scrollPane;
+	}
+
+	/** Must be called after every change to the lists. */
+	void refresh()
+	{
+		rows.removeAll();
+		dropListManager.getLists().forEach(list -> rows.add(buildRow(list)));
+		emptyLabel.setVisible(dropListManager.getLists().isEmpty());
+		rows.revalidate();
+		rows.repaint();
 	}
 
 	private JPanel buildRow(DropList list)
@@ -178,9 +189,9 @@ class ListsView extends JPanel
 			panel.showMessage("Deleted " + list.getName(), "Undo", () ->
 			{
 				dropListManager.restoreList(list, index);
-				panel.refreshLists();
+				refresh();
 			});
-			panel.refreshLists();
+			refresh();
 		});
 
 		JPopupMenu popupMenu = new JPopupMenu();

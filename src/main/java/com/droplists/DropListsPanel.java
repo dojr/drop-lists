@@ -42,6 +42,7 @@ class DropListsPanel extends PluginPanel
 
 	// The open editor, or null while all lists are shown
 	private EditorView editor;
+	private ListsView listsView;
 
 	// The list open in the editor. Read on the client thread when a menu opens.
 	private volatile String selectedListId;
@@ -118,12 +119,8 @@ class DropListsPanel extends PluginPanel
 		clearStatus();
 		editor = null;
 		selectedListId = null;
-		refreshLists();
-	}
-
-	void refreshLists()
-	{
-		show(new ListsView(this, dropListManager));
+		listsView = new ListsView(this, dropListManager);
+		show(listsView);
 	}
 
 	private void show(JPanel view)
@@ -198,7 +195,7 @@ class DropListsPanel extends PluginPanel
 		dropListManager.updateItems(listId, removed, added);
 		if (editor == null)
 		{
-			refreshLists();
+			listsView.refresh();
 		}
 		else if (listId.equals(selectedListId))
 		{

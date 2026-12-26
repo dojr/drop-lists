@@ -62,4 +62,15 @@ public interface DropListsConfig extends Config
 	{
 		return Color.RED;
 	}
+
+	@ConfigItem(
+		keyName = "menuNeedsShift",
+		name = "Hold Shift for list menu",
+		description = "Only show the Drop lists menu on inventory items when right-clicking with Shift held",
+		position = 5
+	)
+	default boolean menuNeedsShift()
+	{
+		return true;
+	}
 }

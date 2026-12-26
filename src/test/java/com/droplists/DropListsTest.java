@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
@@ -34,9 +35,11 @@ import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.PostMenuSort;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
@@ -603,8 +606,6 @@ public class DropListsTest
 		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
 		assertEquals("Use", leftClickOption(PRAYER_POTION_4));
 		assertEquals("Use", leftClickOption(DRAGON_DAGGER_PP));
-		assertTrue(manager.listContainsItem(list.getId(), PRAYER_POTION_1));
-		assertFalse(manager.listContainsItem(list.getId(), PRAYER_POTION_4));
 
 		onEdt(() -> manager.setListEnabled(list.getId(), false));
 		assertEquals("Use", leftClickOption(PRAYER_POTION_1));
@@ -613,16 +614,8 @@ public class DropListsTest
 	@Test
 	public void profileChangeRebuildsOnTheEdt() throws Exception
 	{
-		DropListsPlugin plugin = new DropListsPlugin()
-		{
-			{
-				// Normally set by the plugin manager
-				injector = DropListsTest.this.injector;
-			}
-		};
-		injector.injectMembers(plugin);
-		onEdt(plugin::startUp);
-		config.put(DropListsConfig.LISTS_KEY, "[{\"id\":\"a\",\"name\":\"Other profile\",\"itemIds\":[440],\"enabled\":true}]");
+		DropListsPlugin plugin = startPlugin();
+		config.put(DropListsConfig.LISTS_KEY, "[{\"id\":\"a\",\"name\":\"Other profile\",\"itemIds\":[440,null],\"enabled\":true}]");
 
 		List<Boolean> onEdt = new ArrayList<>();
 		((Container) panel.getComponent(0)).addContainerListener(new ContainerAdapter()
@@ -639,6 +632,45 @@ public class DropListsTest
 		assertEquals(List.of(true), onEdt);
 		assertNotNull(findButton(text -> text.contains("Other profile")));
 		assertEquals("Drop", leftClickOption(IRON_ORE));
+	}
+
+	@Test
+	public void inventoryMenuOffersEveryListWhileShiftIsHeld() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second <3", COPPER_ORE);
+
+		assertEquals(List.of(), openInventoryMenu(plugin, IRON_ORE).getOptions());
+
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		assertEquals(List.of("Drop lists", "> Remove from First", "> Add to Second <lt>3"),
+			openInventoryMenu(plugin, IRON_ORE).getOptions());
+
+		openInventoryMenu(plugin, IRON_ORE).click("> Add to Second <lt>3");
+		openInventoryMenu(plugin, IRON_ORE).click("> Remove from First");
+		settle();
+		assertEquals(List.of(), first.getItemIds());
+		assertEquals(List.of(COPPER_ORE, IRON_ORE), second.getItemIds());
+		assertNotNull(findButton(text -> text.contains("Second <3 2 items")));
+	}
+
+	@Test
+	public void inventoryMenuOffersTheOpenListWithoutShift() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList list = createList("First", IRON_ORE);
+		openEditor("First");
+		settle();
+		assertEquals(List.of("Remove from drop list"), openInventoryMenu(plugin, IRON_ORE).getOptions());
+		openInventoryMenu(plugin, PAYDIRT).click("Add to drop list");
+		settle();
+		assertEquals(List.of(IRON_ORE, PAYDIRT), list.getItemIds());
+		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
+
+		when(pluginConfig.menuNeedsShift()).thenReturn(false);
+		assertEquals(List.of("Remove from drop list", "Drop lists", "> Remove from First"),
+			openInventoryMenu(plugin, IRON_ORE).getOptions());
 	}
 
 	@Test
@@ -853,6 +885,120 @@ public class DropListsTest
 	private static void onEdt(Runnable r) throws Exception
 	{
 		SwingUtilities.invokeAndWait(r);
+	}
+
+	private DropListsPlugin startPlugin() throws Exception
+	{
+		DropListsPlugin plugin = new DropListsPlugin()
+		{
+			{
+				// Normally set by the plugin manager
+				injector = DropListsTest.this.injector;
+			}
+		};
+		injector.injectMembers(plugin);
+		onEdt(plugin::startUp);
+		return plugin;
+	}
+
+	/** Records what the plugin puts in a menu, as Mockito mocks do not remember what they are set to. */
+	private static class FakeMenu
+	{
+		private final Menu menu = mock(Menu.class);
+		private final List<String> options = new ArrayList<>();
+		private final List<Consumer<MenuEntry>> actions = new ArrayList<>();
+		private final List<FakeMenu> submenus = new ArrayList<>();
+
+		FakeMenu(int existingEntries)
+		{
+			for (int i = 0; i < existingEntries; i++)
+			{
+				insert(i);
+			}
+			when(menu.createMenuEntry(anyInt())).thenAnswer(i -> insert(i.getArgument(0)));
+		}
+
+		private MenuEntry insert(int idx)
+		{
+			options.add(idx, "");
+			actions.add(idx, null);
+			submenus.add(idx, null);
+			return mock(MenuEntry.class, i ->
+			{
+				switch (i.getMethod().getName())
+				{
+					case "setOption":
+						options.set(idx, i.getArgument(0));
+						break;
+					case "setTarget":
+						options.set(idx, (options.get(idx) + " " + i.getArgument(0)).trim());
+						break;
+					case "onClick":
+						actions.set(idx, i.getArgument(0));
+						break;
+					case "createSubMenu":
+						submenus.set(idx, new FakeMenu(0));
+						return submenus.get(idx).menu;
+				}
+				return i.getMock();
+			});
+		}
+
+		/** The added options from top to bottom, those in a submenu after a ">". */
+		List<String> getOptions()
+		{
+			List<String> all = new ArrayList<>();
+			for (int i = options.size() - 1; i >= 0; i--)
+			{
+				if (!options.get(i).isEmpty())
+				{
+					all.add(options.get(i).replaceAll("</?col[^>]*>", ""));
+				}
+				if (submenus.get(i) != null)
+				{
+					submenus.get(i).getOptions().forEach(option -> all.add("> " + option));
+				}
+			}
+			return all;
+		}
+
+		void click(String option)
+		{
+			for (int i = 0; i < options.size(); i++)
+			{
+				if (options.get(i).replaceAll("</?col[^>]*>", "").equals(option))
+				{
+					actions.get(i).accept(null);
+					return;
+				}
+				if (submenus.get(i) != null && option.startsWith("> "))
+				{
+					submenus.get(i).click(option.substring(2));
+					return;
+				}
+			}
+			throw new AssertionError("No option " + option + " in " + getOptions());
+		}
+	}
+
+	private FakeMenu openInventoryMenu(DropListsPlugin plugin, int itemId)
+	{
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(itemId);
+		MenuEntry examine = mock(MenuEntry.class);
+		when(examine.getWidget()).thenReturn(widget);
+		when(examine.getOption()).thenReturn("Examine");
+		when(examine.getTarget()).thenReturn("");
+		when(examine.getIdentifier()).thenReturn(10);
+
+		MenuEntry[] entries = {mock(MenuEntry.class), examine};
+		FakeMenu menu = new FakeMenu(entries.length);
+		when(client.getMenu()).thenReturn(menu.menu);
+		MenuOpened event = new MenuOpened();
+		event.setMenuEntries(entries);
+		plugin.onMenuOpened(event);
+		return menu;
 	}
 
 	/** Returns the color an inventory item is outlined with, or null. */

@@ -2,10 +2,13 @@ package com.droplists;
 
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
+import java.util.List;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
+import net.runelite.api.KeyCode;
+import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
 import net.runelite.api.events.MenuOpened;
@@ -19,9 +22,12 @@ import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
+import net.runelite.client.ui.JagexColors;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
+import net.runelite.client.util.ColorUtil;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.Text;
 
 @Slf4j
 @PluginDescriptor(
@@ -39,6 +45,9 @@ public class DropListsPlugin extends Plugin
 
 	@Inject
 	private EventBus eventBus;
+
+	@Inject
+	private DropListsConfig config;
 
 	@Inject
 	private DropListManager dropListManager;
@@ -106,8 +115,9 @@ public class DropListsPlugin extends Plugin
 	@Subscribe
 	public void onMenuOpened(MenuOpened event)
 	{
-		final String listId = panel.getSelectedListId();
-		if (listId == null)
+		final String openListId = panel.getSelectedListId();
+		final boolean showLists = !config.menuNeedsShift() || client.isKeyPressed(KeyCode.KC_SHIFT);
+		if (openListId == null && !showLists)
 		{
 			return;
 		}
@@ -143,26 +153,51 @@ public class DropListsPlugin extends Plugin
 			}
 
 			// Lists hold un-noted ids
-			final int canonicalId = dropListManager.canonicalize(itemId);
-			String target = entry.getTarget();
-
-			if (dropListManager.listContainsItem(listId, canonicalId))
-			{
-				client.getMenu().createMenuEntry(idx)
-					.setOption("Remove from drop list")
-					.setTarget(target)
-					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.removeItem(listId, canonicalId));
-			}
-			else
-			{
-				client.getMenu().createMenuEntry(idx)
-					.setOption("Add to drop list")
-					.setTarget(target)
-					.setType(MenuAction.RUNELITE)
-					.onClick(e -> panel.addItem(listId, canonicalId));
-			}
+			addMenuEntries(idx, dropListManager.canonicalize(itemId), entry.getTarget(), openListId, showLists);
 			break;
+		}
+	}
+
+	private void addMenuEntries(int idx, int itemId, String target, String openListId, boolean showLists)
+	{
+		List<DropList> lists = dropListManager.getSnapshot();
+		// While a list is being edited, its entry is right in the menu
+		lists.stream().filter(list -> list.getId().equals(openListId)).findFirst().ifPresent(list ->
+			client.getMenu().createMenuEntry(idx)
+				.setOption(list.getItemIds().contains(itemId) ? "Remove from drop list" : "Add to drop list")
+				.setTarget(target)
+				.setType(MenuAction.RUNELITE)
+				.onClick(e -> toggleItem(list, itemId)));
+
+		if (showLists && !lists.isEmpty())
+		{
+			Menu submenu = client.getMenu().createMenuEntry(idx)
+				.setOption("Drop lists")
+				.setTarget(target)
+				.setType(MenuAction.RUNELITE)
+				.createSubMenu();
+			for (DropList list : lists)
+			{
+				boolean listed = list.getItemIds().contains(itemId);
+				// Index 0 is the bottom, so this keeps the lists in order
+				submenu.createMenuEntry(0)
+					.setOption(listed ? "Remove from" : "Add to")
+					.setTarget(ColorUtil.wrapWithColorTag(Text.escapeJagex(list.getName()), JagexColors.MENU_TARGET))
+					.setType(MenuAction.RUNELITE)
+					.onClick(e -> toggleItem(list, itemId));
+			}
+		}
+	}
+
+	private void toggleItem(DropList list, int itemId)
+	{
+		if (list.getItemIds().contains(itemId))
+		{
+			panel.removeItem(list.getId(), itemId);
+		}
+		else
+		{
+			panel.addItem(list.getId(), itemId);
 		}
 	}
 }

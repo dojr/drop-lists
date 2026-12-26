@@ -6,17 +6,15 @@ import com.google.gson.reflect.TypeToken;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Getter;
@@ -40,12 +38,13 @@ class DropListManager
 	@Inject
 	private MenuEntrySwapService menuEntrySwapService;
 
-	// Only touched on the Swing EDT. Other threads must go through itemIdsByList.
+	// Only touched on the Swing EDT. Other threads must use the snapshot.
 	@Getter
 	private final List<DropList> lists = new ArrayList<>();
 
-	// Immutable snapshot of the lists' items, read on the client thread.
-	private volatile Map<String, Set<Integer>> itemIdsByList = Collections.emptyMap();
+	// Copies of the lists that are never changed. Safe to use from any thread.
+	@Getter
+	private volatile List<DropList> snapshot = List.of();
 
 	void load()
 	{
@@ -57,15 +56,19 @@ class DropListManager
 			if (loaded != null)
 			{
 				lists.addAll(loaded);
+				// Lists imported by older versions can contain nulls
+				lists.forEach(list -> list.setItemIds(cleanItems(list.getItemIds())));
 			}
 		}
 
-		publishItems();
+		publishLists();
 	}
 
-	void save()
+	/** Must be called after every change to the lists. */
+	private void save()
 	{
 		configManager.setConfiguration(DropListsConfig.CONFIG_GROUP, DropListsConfig.LISTS_KEY, gson.toJson(lists));
+		publishLists();
 	}
 
 	DropList createList(String name)
@@ -98,25 +101,22 @@ class DropListManager
 			return null;
 		}
 
-		Set<Integer> items = new LinkedHashSet<>();
-		if (parsed.getItemIds() != null)
-		{
-			items.addAll(parsed.getItemIds());
-			items.removeIf(Objects::isNull);
-		}
-
-		DropList list = new DropList(UUID.randomUUID().toString(), parsed.getName(), new ArrayList<>(items), false);
+		DropList list = new DropList(UUID.randomUUID().toString(), parsed.getName(), cleanItems(parsed.getItemIds()), false);
 		lists.add(list);
 		save();
-		publishItems();
 		return list;
+	}
+
+	private static List<Integer> cleanItems(List<Integer> itemIds)
+	{
+		return itemIds == null ? new ArrayList<>()
+			: itemIds.stream().filter(Objects::nonNull).distinct().collect(Collectors.toList());
 	}
 
 	void deleteList(DropList list)
 	{
 		lists.remove(list);
 		save();
-		publishItems();
 	}
 
 	/** Puts a deleted list back in its place. */
@@ -124,7 +124,6 @@ class DropListManager
 	{
 		lists.add(Math.min(index, lists.size()), list);
 		save();
-		publishItems();
 	}
 
 	void sortLists(List<String> listIds)
@@ -148,7 +147,6 @@ class DropListManager
 		{
 			list.setEnabled(enabled);
 			save();
-			publishItems();
 		});
 	}
 
@@ -171,7 +169,6 @@ class DropListManager
 
 			list.setItemIds(itemIds);
 			save();
-			publishItems();
 		});
 	}
 
@@ -181,26 +178,20 @@ class DropListManager
 		return itemManager.canonicalize(itemId);
 	}
 
-	/** Safe to call from any thread. */
-	boolean listContainsItem(String listId, int canonicalItemId)
+	private void publishLists()
 	{
-		return itemIdsByList.getOrDefault(listId, Collections.emptySet()).contains(canonicalItemId);
-	}
-
-	private void publishItems()
-	{
-		Map<String, Set<Integer>> itemsByList = new HashMap<>();
+		List<DropList> copies = new ArrayList<>();
 		Set<Integer> activeItems = new HashSet<>();
 		for (DropList list : lists)
 		{
-			itemsByList.put(list.getId(), new HashSet<>(list.getItemIds()));
+			copies.add(new DropList(list.getId(), list.getName(), List.copyOf(list.getItemIds()), list.isEnabled()));
 			if (list.isEnabled())
 			{
 				activeItems.addAll(list.getItemIds());
 			}
 		}
 
-		itemIdsByList = itemsByList;
+		snapshot = List.copyOf(copies);
 		menuEntrySwapService.applyActiveItems(activeItems);
 	}
 
