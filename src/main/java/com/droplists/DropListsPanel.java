@@ -5,6 +5,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.GridLayout;
 import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
@@ -37,7 +38,6 @@ import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
 import net.runelite.api.Client;
@@ -163,13 +163,17 @@ class DropListsPanel extends PluginPanel
 		{
 			DropList list = dropListManager.createList("New list");
 			openEditor(list.getId());
+
+			// Select the placeholder name so that typing replaces it
+			listNameField.selectAll();
+			listNameField.requestFocusInWindow();
 		});
 
 		JButton importButton = new JButton("Import list");
 		importButton.setToolTipText("Create a list from copied clipboard data");
 		importButton.addActionListener(e -> importListFromClipboard());
 
-		JPanel buttons = new JPanel(new DynamicGridLayout(0, 1, 0, 4));
+		JPanel buttons = new JPanel(new GridLayout(1, 2, 4, 0));
 		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		buttons.add(newListButton);
 		buttons.add(importButton);
@@ -216,12 +220,25 @@ class DropListsPanel extends PluginPanel
 	{
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		row.setBorder(new EmptyBorder(2, 6, 2, 6));
+
+		JLabel nameLabel = new JLabel();
+		// Names are user input, show them as typed
+		nameLabel.putClientProperty("html.disable", Boolean.TRUE);
+		nameLabel.setText(list.getName());
+		nameLabel.setFont(FontManager.getRunescapeBoldFont());
+		nameLabel.setForeground(Color.WHITE);
+		// Take the width that is left, so that a long name is cut off instead of widening the row
+		nameLabel.setPreferredSize(new Dimension(0, nameLabel.getPreferredSize().height));
 
 		int itemCount = list.getItemIds().size();
-		JButton editButton = new JButton("<html><b>" + escape(list.getName()) + "</b><br>"
-			+ itemCount + (itemCount == 1 ? " item" : " items") + "</html>");
-		editButton.setHorizontalAlignment(SwingConstants.LEFT);
+		JLabel countLabel = new JLabel(itemCount + (itemCount == 1 ? " item" : " items"));
+		countLabel.setFont(FontManager.getRunescapeSmallFont());
+		countLabel.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+
+		JButton editButton = new JButton();
+		editButton.setLayout(new BorderLayout(6, 0));
+		editButton.add(nameLabel, BorderLayout.CENTER);
+		editButton.add(countLabel, BorderLayout.EAST);
 		editButton.setBackground(ColorScheme.DARK_GRAY_HOVER_COLOR);
 		editButton.setFocusPainted(false);
 		editButton.setContentAreaFilled(false);
@@ -638,7 +655,10 @@ class DropListsPanel extends PluginPanel
 				itemsArea.setText(String.join(", ", new LinkedHashSet<>(items.values())));
 				syncedText = itemsArea.getText();
 				itemsArea.setEditable(true);
-				itemsArea.requestFocusInWindow();
+				if (!listNameField.isFocusOwner())
+				{
+					itemsArea.requestFocusInWindow();
+				}
 			});
 			return true;
 		});

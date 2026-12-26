@@ -69,7 +69,7 @@ class DropListManager
 
 	DropList createList(String name)
 	{
-		DropList list = new DropList(UUID.randomUUID().toString(), name, new ArrayList<>(), false);
+		DropList list = new DropList(UUID.randomUUID().toString(), name, new ArrayList<>(), true);
 		lists.add(list);
 		save();
 		return list;

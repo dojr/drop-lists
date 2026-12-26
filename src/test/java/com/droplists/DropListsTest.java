@@ -255,6 +255,21 @@ public class DropListsTest
 	}
 
 	@Test
+	public void newListIsEnabledAndReadyToBeNamed() throws Exception
+	{
+		onEdt(() -> findButton("New list"::equals).doClick(0));
+		settle();
+		DropList list = manager.getLists().get(0);
+		assertTrue(list.isEnabled());
+		assertEquals("New list", find(panel, JTextField.class, f -> true).getSelectedText());
+
+		type("Iron ore");
+		back();
+		settle();
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+	}
+
+	@Test
 	public void overviewCountsUpdateAfterPendingSave() throws Exception
 	{
 		createList("Mining", IRON_ORE);
@@ -635,7 +650,15 @@ public class DropListsTest
 
 	private JButton findButton(Predicate<String> text)
 	{
-		return find(panel, JButton.class, b -> text.test(b.getText()));
+		return find(panel, JButton.class, b -> text.test(buttonText(b)));
+	}
+
+	/** The rows on the overview are buttons with labels inside. */
+	private static String buttonText(JButton button)
+	{
+		return button.getText() + Arrays.stream(button.getComponents())
+			.map(c -> ((JLabel) c).getText())
+			.collect(Collectors.joining(" "));
 	}
 
 	private static <T extends Component> T find(Container container, Class<T> type, Predicate<T> filter)
