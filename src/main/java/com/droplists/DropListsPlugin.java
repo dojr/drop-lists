@@ -105,7 +105,7 @@ public class DropListsPlugin extends Plugin
 		dropListManager.load();
 
 		panel = injector.getInstance(DropListsPanel.class);
-		leftClickTracker.setChangeListener(() -> SwingUtilities.invokeLater(panel::refreshLeftClicks));
+		leftClickTracker.setChangeListener(() -> SwingUtilities.invokeLater(panel::refreshOverrides));
 
 		final BufferedImage icon = ImageUtil.loadImageResource(DropListsPlugin.class, "icon.png");
 		navButton = NavigationButton.builder()
@@ -191,7 +191,7 @@ public class DropListsPlugin extends Plugin
 			&& LeftClickTracker.isRelevantSwapperKey(event.getKey()))
 		{
 			leftClickTracker.invalidateSwapperConfig();
-			SwingUtilities.invokeLater(panel::refreshLeftClicks);
+			SwingUtilities.invokeLater(panel::refreshOverrides);
 		}
 	}
 
@@ -199,7 +199,7 @@ public class DropListsPlugin extends Plugin
 	public void onPluginChanged(PluginChanged event)
 	{
 		leftClickTracker.clear();
-		SwingUtilities.invokeLater(panel::refreshLeftClicks);
+		SwingUtilities.invokeLater(panel::refreshOverrides);
 	}
 
 	@Subscribe

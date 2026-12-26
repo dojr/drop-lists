@@ -626,7 +626,7 @@ class EditorView extends JPanel
 			return valuable ? name + " is worth " + QuantityFormatter.formatNumber(value) + " gp" : name;
 		}
 
-		String source = override.getSource() == ChangedClick.Source.MENU_ENTRY_SWAPPER
+		String source = override.getSource() == LeftClickTracker.Source.MENU_ENTRY_SWAPPER
 			? "Menu Entry Swapper"
 			: "another plugin";
 		String overrideText = "Overridden to " + override.getOption() + " by " + source;

@@ -33,12 +33,6 @@ The checkbox next to the **Drop Lists** title turns all lists off, and back on a
 
 Hold Shift and right-click an inventory item to add it to or remove it from any list without opening the panel.
 
-## Left-clicks tab
-
-Shows what changes the left-click of your inventory items: the drop lists that are on, and each item changed by another plugin. Search at the top to find a list or any changed item, including the items on those lists. RuneLite's Menu Entry Swapper item settings are always listed. Other plugins only change the item under the mouse, so hover an item to check it. Rows in red are on an active drop list, but something else overrides the drop.
-
-<img width="225" alt="Left-clicks tab with active drop lists, Menu Entry Swapper changes and changes by other plugins" src="docs/images/left-clicks.png" />
-
 ## Settings
 
 - **Highlight items** outlines the inventory items that a left-click drops.

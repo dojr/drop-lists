@@ -26,7 +26,6 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
-import javax.swing.SwingConstants;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import lombok.extern.slf4j.Slf4j;
@@ -34,8 +33,6 @@ import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.components.DragAndDropReorderPane;
 import net.runelite.client.ui.components.MouseDragEventForwarder;
-import net.runelite.client.ui.components.materialtabs.MaterialTab;
-import net.runelite.client.ui.components.materialtabs.MaterialTabGroup;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
 import net.runelite.client.util.SwingUtil;
@@ -66,10 +63,6 @@ class ListsView extends JPanel
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
-	private final LeftClicksView leftClicksView;
-	private final MaterialTabGroup tabs;
-	private final MaterialTab listsTab;
-	private final MaterialTab leftClicksTab;
 	private final JPanel actionsPanel = new JPanel(new BorderLayout(0, 4));
 	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
 	private final MouseAdapter dragForwarder = new MouseDragEventForwarder(rows);
@@ -77,12 +70,11 @@ class ListsView extends JPanel
 	private final JCheckBox allBox;
 	private final JLabel emptyLabel = DropListsPanel.createSmallLabel("No lists yet. Create one to get started.");
 
-	ListsView(DropListsPanel panel, DropListManager dropListManager, LeftClicksView leftClicksView)
+	ListsView(DropListsPanel panel, DropListManager dropListManager)
 	{
 		super(new BorderLayout(0, 8));
 		this.panel = panel;
 		this.dropListManager = dropListManager;
-		this.leftClicksView = leftClicksView;
 		setOpaque(false);
 
 		allBox = DropListsPanel.createCheckBox(true, "<html>Turn all lists off, and back on again as they were.<br>"
@@ -93,27 +85,8 @@ class ListsView extends JPanel
 		lists.add(buildActions(), BorderLayout.NORTH);
 		lists.add(buildLists(), BorderLayout.CENTER);
 
-		JPanel display = new JPanel();
-		display.setOpaque(false);
-		tabs = new MaterialTabGroup(display);
-		tabs.setLayout(new GridLayout(1, 2));
-		listsTab = createTab("Lists", tabs, lists);
-		leftClicksTab = createTab("Left-clicks", tabs, leftClicksView);
-		leftClicksTab.setToolTipText("What changes the left-click of inventory items, in any plugin");
-		leftClicksTab.setOnSelectEvent(() ->
-		{
-			leftClicksView.refresh();
-			return true;
-		});
-		tabs.select(listsTab);
-
-		JPanel header = new JPanel(new BorderLayout(0, 4));
-		header.setOpaque(false);
-		header.add(buildTitle(), BorderLayout.NORTH);
-		header.add(tabs, BorderLayout.SOUTH);
-
-		add(header, BorderLayout.NORTH);
-		add(display, BorderLayout.CENTER);
+		add(buildTitle(), BorderLayout.NORTH);
+		add(lists, BorderLayout.CENTER);
 	}
 
 	void attachStatus()
@@ -123,24 +96,6 @@ class ListsView extends JPanel
 			actionsPanel.add(panel.getStatus(), BorderLayout.SOUTH);
 			actionsPanel.revalidate();
 		}
-	}
-
-	void selectListsTab()
-	{
-		tabs.select(listsTab);
-	}
-
-	void resetLeftClicks()
-	{
-		leftClicksView.reset();
-	}
-
-	private static MaterialTab createTab(String name, MaterialTabGroup tabs, JPanel content)
-	{
-		MaterialTab tab = new MaterialTab(name, tabs, content);
-		tab.setHorizontalAlignment(SwingConstants.CENTER);
-		tabs.addTab(tab);
-		return tab;
 	}
 
 	private JPanel buildTitle()
@@ -218,14 +173,6 @@ class ListsView extends JPanel
 		rows.repaint();
 	}
 
-	void refreshLeftClicks()
-	{
-		if (leftClicksTab.isSelected())
-		{
-			leftClicksView.refresh();
-		}
-	}
-
 	private JPanel buildRow(DropList list)
 	{
 		JLabel nameLabel = DropListsPanel.createNameLabel(list.getName());
@@ -297,7 +244,7 @@ class ListsView extends JPanel
 		return row;
 	}
 
-	static JLabel createCountLabel(DropList list)
+	private static JLabel createCountLabel(DropList list)
 	{
 		int itemCount = list.getItemIds().size();
 		return DropListsPanel.createSmallLabel(itemCount + (itemCount == 1 ? " item" : " items"));
