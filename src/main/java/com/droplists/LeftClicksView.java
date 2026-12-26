@@ -11,6 +11,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
@@ -23,6 +24,32 @@ import net.runelite.client.ui.FontManager;
  */
 class LeftClicksView extends JPanel
 {
+	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
+	private static final Border HEADING_BORDER = new EmptyBorder(8, 0, 2, 0);
+	private static final Border LIST_ROW_BORDER = new EmptyBorder(6, 6, 6, 6);
+
+	private final class ClickEntry
+	{
+		final ChangedClick click;
+		final String lowerName;
+		private JPanel row;
+
+		ClickEntry(ChangedClick click)
+		{
+			this.click = click;
+			this.lowerName = click.getName().toLowerCase();
+		}
+
+		JPanel getRow()
+		{
+			if (row == null)
+			{
+				row = buildRow(click);
+			}
+			return row;
+		}
+	}
+
 	private final DropListManager dropListManager;
 	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
@@ -30,8 +57,8 @@ class LeftClicksView extends JPanel
 	private final JPanel rows = new JPanel(new DynamicGridLayout(0, 1, 0, 2));
 	private final JScrollPane scrollPane;
 
-	// Null until loaded
-	private List<ChangedClick> clicks;
+	// Null until loaded; sorted by ChangedClick.Source then name
+	private List<ClickEntry> clickEntries;
 
 	LeftClicksView(DropListManager dropListManager, LeftClickTracker leftClickTracker, ItemManager itemManager)
 	{
@@ -46,7 +73,7 @@ class LeftClicksView extends JPanel
 		north.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		north.add(rows, BorderLayout.NORTH);
 		scrollPane = new JScrollPane(north);
-		scrollPane.setBorder(BorderFactory.createEmptyBorder());
+		scrollPane.setBorder(EMPTY_BORDER);
 		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 
 		JPanel header = new JPanel(new BorderLayout(0, 6));
@@ -59,11 +86,26 @@ class LeftClicksView extends JPanel
 		add(scrollPane, BorderLayout.CENTER);
 	}
 
+	void reset()
+	{
+		clickEntries = null;
+		if (!searchField.getText().isEmpty())
+		{
+			searchField.setText("");
+		}
+		rows.removeAll();
+	}
+
 	void refresh()
 	{
 		leftClickTracker.getChangedClicks(changedClicks ->
 		{
-			clicks = changedClicks;
+			List<ClickEntry> entries = new ArrayList<>(changedClicks.size());
+			for (ChangedClick click : changedClicks)
+			{
+				entries.add(new ClickEntry(click));
+			}
+			clickEntries = entries;
 			showRows();
 		});
 	}
@@ -76,40 +118,57 @@ class LeftClicksView extends JPanel
 
 	private void showRows()
 	{
-		if (clicks == null)
+		if (clickEntries == null)
 		{
 			return;
 		}
 
 		rows.removeAll();
 		String search = searchField.getText().trim().toLowerCase();
-		for (ChangedClick.Source source : ChangedClick.Source.values())
-		{
-			List<JPanel> found = new ArrayList<>();
-			if (source == ChangedClick.Source.DROP_LISTS && !dropListManager.isPaused())
-			{
-				dropListManager.getLists().stream()
-					.filter(list -> list.isEnabled() && list.getName().toLowerCase().contains(search))
-					.forEach(list -> found.add(buildListRow(list)));
-			}
-			// The lists stand for their items, unless looking for one
-			if (source != ChangedClick.Source.DROP_LISTS || !search.isEmpty())
-			{
-				clicks.stream()
-					.filter(click -> click.getSource() == source && click.getName().toLowerCase().contains(search))
-					.forEach(click -> found.add(buildRow(click)));
-			}
+		boolean searching = !search.isEmpty();
 
-			if (!found.isEmpty())
+		// Drop Lists section: active lists plus (when searching) individual listed items
+		boolean dropHeadingAdded = false;
+		if (!dropListManager.isPaused())
+		{
+			for (DropList list : dropListManager.getLists())
+			{
+				if (list.isEnabled() && (!searching || list.getName().toLowerCase().contains(search)))
+				{
+					if (!dropHeadingAdded)
+					{
+						rows.add(buildHeading(ChangedClick.Source.DROP_LISTS));
+						dropHeadingAdded = true;
+					}
+					rows.add(buildListRow(list));
+				}
+			}
+		}
+
+		// Single pass over clickEntries (already sorted by ChangedClick.Source)
+		ChangedClick.Source currentHeading = dropHeadingAdded ? ChangedClick.Source.DROP_LISTS : null;
+		for (ClickEntry entry : clickEntries)
+		{
+			ChangedClick.Source source = entry.click.getSource();
+			if (source == ChangedClick.Source.DROP_LISTS && !searching)
+			{
+				continue;
+			}
+			if (searching && !entry.lowerName.contains(search))
+			{
+				continue;
+			}
+			if (source != currentHeading)
 			{
 				rows.add(buildHeading(source));
-				found.forEach(rows::add);
+				currentHeading = source;
 			}
+			rows.add(entry.getRow());
 		}
 
 		if (rows.getComponentCount() == 0)
 		{
-			rows.add(DropListsPanel.createSmallLabel(search.isEmpty() ? "No changes found" : "Nothing found"));
+			rows.add(DropListsPanel.createSmallLabel(searching ? "Nothing found" : "No changes found"));
 		}
 		rows.revalidate();
 		rows.repaint();
@@ -123,7 +182,7 @@ class LeftClicksView extends JPanel
 		JLabel heading = new JLabel(text);
 		heading.setForeground(Color.WHITE);
 		heading.setFont(FontManager.getRunescapeBoldFont());
-		heading.setBorder(new EmptyBorder(8, 0, 2, 0));
+		heading.setBorder(HEADING_BORDER);
 		if (source == ChangedClick.Source.MENU_ENTRY_SWAPPER)
 		{
 			heading.setToolTipText("These also apply to other versions of the item, such as other doses");
@@ -140,7 +199,7 @@ class LeftClicksView extends JPanel
 	{
 		JPanel row = new JPanel(new BorderLayout(6, 0));
 		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		row.setBorder(new EmptyBorder(6, 6, 6, 6));
+		row.setBorder(LIST_ROW_BORDER);
 		row.setToolTipText(list.getName());
 		row.add(DropListsPanel.createNameLabel(list.getName()), BorderLayout.CENTER);
 		row.add(ListsView.createCountLabel(list), BorderLayout.EAST);

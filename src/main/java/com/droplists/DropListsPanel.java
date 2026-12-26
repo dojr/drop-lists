@@ -4,6 +4,7 @@ import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
@@ -22,6 +23,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -39,6 +41,11 @@ class DropListsPanel extends PluginPanel
 	private static final Color CHECK_COLOR = new Color(218, 165, 32);
 	private static final Icon UNCHECKED_ICON = checkboxIcon(false);
 	private static final Icon CHECKED_ICON = checkboxIcon(true);
+	private static final Border PANEL_BORDER = new EmptyBorder(10, 10, 10, 10);
+	private static final Border EMPTY_BORDER = BorderFactory.createEmptyBorder();
+	private static final Insets ACTION_BUTTON_MARGIN = new Insets(2, 8, 2, 8);
+	private static Font cachedLabelFont;
+	private static Dimension cachedLabelSize;
 
 	private final DropListManager dropListManager;
 	private final ItemLookup itemLookup;
@@ -67,7 +74,7 @@ class DropListsPanel extends PluginPanel
 
 		setLayout(new BorderLayout());
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
-		setBorder(new EmptyBorder(10, 10, 10, 10));
+		setBorder(PANEL_BORDER);
 
 		contentPanel.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		add(contentPanel, BorderLayout.CENTER);
@@ -90,6 +97,10 @@ class DropListsPanel extends PluginPanel
 	/** Shows the lists of a newly loaded profile. */
 	void reload()
 	{
+		if (listsView != null)
+		{
+			listsView.resetLeftClicks();
+		}
 		showLists();
 	}
 
@@ -129,8 +140,17 @@ class DropListsPanel extends PluginPanel
 		clearStatus();
 		editor = null;
 		selectedListId = null;
-		listsView = new ListsView(this, dropListManager,
-			new LeftClicksView(dropListManager, leftClickTracker, itemManager));
+		if (listsView == null)
+		{
+			listsView = new ListsView(this, dropListManager,
+				new LeftClicksView(dropListManager, leftClickTracker, itemManager));
+		}
+		else
+		{
+			listsView.attachStatus();
+			listsView.selectListsTab();
+			listsView.refresh();
+		}
 		show(listsView);
 	}
 
@@ -197,7 +217,7 @@ class DropListsPanel extends PluginPanel
 	void showMessage(String message, String actionName, Runnable action)
 	{
 		JButton button = new JButton(actionName);
-		button.setMargin(new Insets(2, 8, 2, 8));
+		button.setMargin(ACTION_BUTTON_MARGIN);
 		button.addActionListener(e ->
 		{
 			clearStatus();
@@ -219,7 +239,7 @@ class DropListsPanel extends PluginPanel
 		dismissButton.setFont(FontManager.getRunescapeBoldFont());
 		dismissButton.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
 		dismissButton.setPreferredSize(new Dimension(20, 20));
-		dismissButton.setBorder(BorderFactory.createEmptyBorder());
+		dismissButton.setBorder(EMPTY_BORDER);
 		// Keep the cursor in the search box
 		dismissButton.setFocusable(false);
 		dismissButton.setToolTipText("Dismiss");
@@ -262,7 +282,7 @@ class DropListsPanel extends PluginPanel
 		}
 		else if (listId.equals(selectedListId))
 		{
-			editor.loadItems();
+			editor.itemsUpdated(removed, added);
 		}
 	}
 
@@ -321,7 +341,13 @@ class DropListsPanel extends PluginPanel
 		label.putClientProperty("html.disable", Boolean.TRUE);
 		label.setText(name);
 		label.setForeground(Color.WHITE);
-		label.setPreferredSize(new Dimension(0, label.getPreferredSize().height));
+		Font font = label.getFont();
+		if (font != cachedLabelFont || cachedLabelSize == null)
+		{
+			cachedLabelFont = font;
+			cachedLabelSize = new Dimension(0, label.getFontMetrics(font).getHeight());
+		}
+		label.setPreferredSize(cachedLabelSize);
 		return label;
 	}
 
