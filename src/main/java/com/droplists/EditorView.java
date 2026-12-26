@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -384,7 +385,7 @@ class EditorView extends JPanel
 			List<String> lowerResults = new ArrayList<>(results.size());
 			for (String key : results.keySet())
 			{
-				lowerResults.add(key.toLowerCase());
+				lowerResults.add(key.toLowerCase(Locale.ROOT));
 			}
 			for (String name : typed)
 			{

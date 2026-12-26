@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -71,7 +72,7 @@ class ItemLookup
 	 */
 	Map<String, Integer> search(String text)
 	{
-		String query = text.toLowerCase();
+		String query = text.toLowerCase(Locale.ROOT);
 		List<ItemPrice> tradeable = itemManager.search(text);
 		Map<String, ItemPrice> tradeableByLower = null;
 		if (!tradeable.isEmpty())
@@ -82,7 +83,7 @@ class ItemLookup
 				String name = itemPrice.getName();
 				if (name != null)
 				{
-					tradeableByLower.put(name.toLowerCase(), itemPrice);
+					tradeableByLower.put(name.toLowerCase(Locale.ROOT), itemPrice);
 				}
 			}
 		}
@@ -182,7 +183,7 @@ class ItemLookup
 
 		for (String pattern : patterns)
 		{
-			String lower = pattern.toLowerCase();
+			String lower = pattern.toLowerCase(Locale.ROOT);
 			if (lower.indexOf('*') < 0)
 			{
 				exactLower.add(lower);
@@ -240,7 +241,7 @@ class ItemLookup
 			{
 				continue;
 			}
-			String lower = name.toLowerCase();
+			String lower = name.toLowerCase(Locale.ROOT);
 			if (exactLower.contains(lower) || (!wildcardMatchers.isEmpty() && matchesAny(lower, wildcardMatchers)))
 			{
 				found.put(name, itemPrice.getId());
@@ -287,7 +288,7 @@ class ItemLookup
 	 */
 	static Predicate<String> toMatcher(String pattern)
 	{
-		String lower = pattern.toLowerCase();
+		String lower = pattern.toLowerCase(Locale.ROOT);
 		if (!lower.contains("*"))
 		{
 			return lower::equals;

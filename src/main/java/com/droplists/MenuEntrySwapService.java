@@ -81,11 +81,13 @@ class MenuEntrySwapService
 		return active.length > 0 && Arrays.binarySearch(active, itemId) >= 0;
 	}
 
-	@Subscribe
+	// Runs ahead of default-priority swappers (including RuneLite's Menu Entry Swapper)
+	// so explicit per-item swaps and Shift-click overrides cleanly take precedence.
+	@Subscribe(priority = 1)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
 		final int[] active = this.activeItemIdsArray;
-		if (active.length == 0 || client.isMenuOpen())
+		if (active.length == 0 || client.isMenuOpen() || client.isWidgetSelected())
 		{
 			return;
 		}

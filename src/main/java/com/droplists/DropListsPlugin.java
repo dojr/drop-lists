@@ -131,6 +131,8 @@ public class DropListsPlugin extends Plugin
 		overlayManager.remove(overlay);
 		clientThread.invoke(overlay::clearCache);
 		clientToolbar.removeNavigation(navButton);
+		navButton = null;
+		panel = null;
 		dropListManager.shutdown();
 		leftClickTracker.setChangeListener(() -> {});
 		leftClickTracker.clear();

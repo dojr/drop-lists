@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 import javax.inject.Singleton;
@@ -64,7 +65,7 @@ class ItemNames
 	 */
 	List<Integer> find(String name)
 	{
-		NameEntry entry = getData().byLowerName.get(name.toLowerCase());
+		NameEntry entry = getData().byLowerName.get(name.toLowerCase(Locale.ROOT));
 		return entry != null ? entry.ids : List.of();
 	}
 
@@ -131,7 +132,7 @@ class ItemNames
 				}
 
 				String name = line.substring(0, tab);
-				String lower = name.toLowerCase();
+				String lower = name.toLowerCase(Locale.ROOT);
 				int idStart = tab + 1;
 				int comma = line.indexOf(',', idStart);
 				List<Integer> existing = idsByLower.get(lower);

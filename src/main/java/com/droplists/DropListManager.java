@@ -20,9 +20,11 @@ import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.game.ItemManager;
 
+@Slf4j
 @Singleton
 class DropListManager
 {
@@ -61,12 +63,19 @@ class DropListManager
 		String json = configManager.getConfiguration(DropListsConfig.CONFIG_GROUP, DropListsConfig.LISTS_KEY);
 		if (json != null && !json.isEmpty())
 		{
-			List<DropList> loaded = gson.fromJson(json, LIST_TYPE);
-			if (loaded != null)
+			try
 			{
-				lists.addAll(loaded);
-				// Lists imported by older versions can contain nulls
-				lists.forEach(list -> list.setItemIds(cleanItems(list.getItemIds())));
+				List<DropList> loaded = gson.fromJson(json, LIST_TYPE);
+				if (loaded != null)
+				{
+					lists.addAll(loaded);
+					// Lists imported by older versions can contain nulls
+					lists.forEach(list -> list.setItemIds(cleanItems(list.getItemIds())));
+				}
+			}
+			catch (JsonSyntaxException ex)
+			{
+				log.warn("Failed to parse saved drop lists", ex);
 			}
 		}
 

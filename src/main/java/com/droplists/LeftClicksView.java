@@ -6,6 +6,7 @@ import java.awt.GridLayout;
 import java.awt.Point;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -37,7 +38,7 @@ class LeftClicksView extends JPanel
 		ClickEntry(ChangedClick click)
 		{
 			this.click = click;
-			this.lowerName = click.getName().toLowerCase();
+			this.lowerName = click.getName().toLowerCase(Locale.ROOT);
 		}
 
 		JPanel getRow()
@@ -124,7 +125,7 @@ class LeftClicksView extends JPanel
 		}
 
 		rows.removeAll();
-		String search = searchField.getText().trim().toLowerCase();
+		String search = searchField.getText().trim().toLowerCase(Locale.ROOT);
 		boolean searching = !search.isEmpty();
 
 		// Drop Lists section: active lists plus (when searching) individual listed items
@@ -133,7 +134,7 @@ class LeftClicksView extends JPanel
 		{
 			for (DropList list : dropListManager.getLists())
 			{
-				if (list.isEnabled() && (!searching || list.getName().toLowerCase().contains(search)))
+				if (list.isEnabled() && (!searching || list.getName().toLowerCase(Locale.ROOT).contains(search)))
 				{
 					if (!dropHeadingAdded)
 					{
