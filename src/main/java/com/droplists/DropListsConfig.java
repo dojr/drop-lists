@@ -5,6 +5,7 @@ import net.runelite.client.config.Alpha;
 import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
+import net.runelite.client.config.Keybind;
 import net.runelite.client.config.Range;
 import net.runelite.client.config.Units;
 
@@ -13,6 +14,7 @@ public interface DropListsConfig extends Config
 {
 	String CONFIG_GROUP = "drop-lists";
 	String LISTS_KEY = "lists";
+	String PAUSED_KEY = "paused";
 
 	@ConfigItem(
 		keyName = "highlightItems",
@@ -73,4 +75,33 @@ public interface DropListsConfig extends Config
 	{
 		return true;
 	}
+
+	@ConfigItem(
+		keyName = "toggleHotkey",
+		name = "Toggle all lists",
+		description = "Turn all lists off, and back on again as they were",
+		position = 6
+	)
+	default Keybind toggleHotkey()
+	{
+		return Keybind.NOT_SET;
+	}
+
+	@ConfigItem(
+		keyName = PAUSED_KEY,
+		name = "",
+		description = "",
+		hidden = true
+	)
+	default boolean paused()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = PAUSED_KEY,
+		name = "",
+		description = ""
+	)
+	void setPaused(boolean paused);
 }

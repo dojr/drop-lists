@@ -38,6 +38,9 @@ class DropListManager
 	@Inject
 	private MenuEntrySwapService menuEntrySwapService;
 
+	@Inject
+	private DropListsConfig config;
+
 	// Only touched on the Swing EDT. Other threads must use the snapshot.
 	@Getter
 	private final List<DropList> lists = new ArrayList<>();
@@ -150,6 +153,18 @@ class DropListManager
 		});
 	}
 
+	/** Whether all lists are off, regardless of which are enabled. */
+	boolean isPaused()
+	{
+		return config.paused();
+	}
+
+	void setPaused(boolean paused)
+	{
+		config.setPaused(paused);
+		publishLists();
+	}
+
 	/**
 	 * Removes and then adds items, writing the config only if the list actually changed.
 	 */
@@ -185,7 +200,7 @@ class DropListManager
 		for (DropList list : lists)
 		{
 			copies.add(new DropList(list.getId(), list.getName(), List.copyOf(list.getItemIds()), list.isEnabled()));
-			if (list.isEnabled())
+			if (list.isEnabled() && !isPaused())
 			{
 				activeItems.addAll(list.getItemIds());
 			}

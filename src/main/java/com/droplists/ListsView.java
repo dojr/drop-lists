@@ -47,6 +47,8 @@ class ListsView extends JPanel
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
 	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
+	private final JLabel title = new JLabel();
+	private final JCheckBox allBox;
 	private final JLabel emptyLabel = DropListsPanel.createSmallLabel("No lists yet. Create one to get started.");
 
 	ListsView(DropListsPanel panel, DropListManager dropListManager)
@@ -56,15 +58,15 @@ class ListsView extends JPanel
 		this.dropListManager = dropListManager;
 		setOpaque(false);
 
+		allBox = DropListsPanel.createCheckBox(true, "<html>Turn all lists off, and back on again as they were.<br>"
+			+ "You can set a hotkey for this in the plugin's settings.</html>", on -> panel.setPaused(!on));
+
 		add(buildHeader(), BorderLayout.NORTH);
 		add(buildLists(), BorderLayout.CENTER);
 	}
 
 	private JPanel buildHeader()
 	{
-		JLabel title = new JLabel("Drop Lists");
-		title.setForeground(Color.WHITE);
-
 		BufferedImage githubIcon = ImageUtil.loadImageResource(ListsView.class, "github.png");
 		JButton githubButton = new JButton(new ImageIcon(ImageUtil.alphaOffset(githubIcon, 0.6f)));
 		githubButton.setRolloverIcon(new ImageIcon(githubIcon));
@@ -73,8 +75,9 @@ class ListsView extends JPanel
 		githubButton.setToolTipText("Open Drop Lists on GitHub");
 		githubButton.addActionListener(e -> LinkBrowser.browse(GITHUB_URL));
 
-		JPanel titleRow = new JPanel(new BorderLayout());
+		JPanel titleRow = new JPanel(new BorderLayout(6, 0));
 		titleRow.setOpaque(false);
+		titleRow.add(allBox, BorderLayout.WEST);
 		titleRow.add(title, BorderLayout.CENTER);
 		titleRow.add(githubButton, BorderLayout.EAST);
 
@@ -128,6 +131,11 @@ class ListsView extends JPanel
 	/** Must be called after every change to the lists. */
 	void refresh()
 	{
+		boolean paused = dropListManager.isPaused();
+		allBox.setSelected(!paused);
+		title.setText(paused ? "Drop Lists (all off)" : "Drop Lists");
+		title.setForeground(paused ? OFF_COLOR : Color.WHITE);
+
 		rows.removeAll();
 		dropListManager.getLists().forEach(list -> rows.add(buildRow(list)));
 		emptyLabel.setVisible(dropListManager.getLists().isEmpty());
@@ -210,9 +218,9 @@ class ListsView extends JPanel
 		return row;
 	}
 
-	private static Color getNameColor(DropList list)
+	private Color getNameColor(DropList list)
 	{
-		return list.isEnabled() ? Color.WHITE : OFF_COLOR;
+		return list.isEnabled() && !dropListManager.isPaused() ? Color.WHITE : OFF_COLOR;
 	}
 
 	/** Lets a row be moved by dragging its button, without that counting as a click. */

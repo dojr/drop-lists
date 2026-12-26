@@ -50,6 +50,7 @@ class EditorView extends JPanel
 	private final ItemManager itemManager;
 	private final String listId;
 
+	private final JLabel toggleLabel = DropListsPanel.createSmallLabel("");
 	private final JTextField nameField = new JTextField();
 	private final JTextField searchField = new JTextField();
 	private final JPanel rows = new JPanel(new DynamicGridLayout(0, 1, 0, 2));
@@ -85,6 +86,7 @@ class EditorView extends JPanel
 		add(buildHeader(list), BorderLayout.NORTH);
 		add(center, BorderLayout.CENTER);
 
+		refreshToggle();
 		showRows();
 		loadItems();
 	}
@@ -113,7 +115,7 @@ class EditorView extends JPanel
 
 		JPanel toggle = new JPanel(new BorderLayout(4, 0));
 		toggle.setOpaque(false);
-		toggle.add(DropListsPanel.createSmallLabel("Left-click drop"), BorderLayout.WEST);
+		toggle.add(toggleLabel, BorderLayout.WEST);
 		toggle.add(enabledBox, BorderLayout.EAST);
 
 		JPanel header = new JPanel(new BorderLayout(6, 0));
@@ -121,6 +123,11 @@ class EditorView extends JPanel
 		header.add(backButton, BorderLayout.WEST);
 		header.add(toggle, BorderLayout.EAST);
 		return header;
+	}
+
+	void refreshToggle()
+	{
+		toggleLabel.setText(dropListManager.isPaused() ? "All lists are off" : "Left-click drop");
 	}
 
 	private JPanel buildFields(DropList list)

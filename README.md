@@ -11,7 +11,9 @@ RuneLite plugin for managing toggleable item lists that swap inventory left-clic
    
 <img width="252" height="252" alt="Screenshot 2026-07-14 at 11 42 02 AM" src="https://github.com/user-attachments/assets/dc9f326e-0ba9-4a94-8875-93484e00d06e" />
 
-4. Add items by typing their names separated by commas, or by right-clicking inventory items and choosing **Add to drop list**. Only the exact item is matched, so list each potion dose or charge you want to drop.
+4. Add items by searching for them, or by right-clicking inventory items and choosing **Add to drop list**. Only the exact item is matched, so add each potion dose or charge you want to drop.
+   - Paste several names separated by commas to add them all at once.
+   - Use `*` to add every version of an item, such as `Prayer potion*`.
 <img width="242" height="262" alt="Screenshot 2026-07-14 at 11 42 22 AM" src="https://github.com/user-attachments/assets/ab28df65-c83c-46b9-99cd-1b3e97226b97" />
 
 <img width="316" height="144" alt="Screenshot 2026-07-14 at 11 42 58 AM" src="https://github.com/user-attachments/assets/e6a7a905-99e4-4c17-b952-64e0f444b6bc" />
@@ -20,7 +22,18 @@ RuneLite plugin for managing toggleable item lists that swap inventory left-clic
 5. Toggle a list on to make left-click Drop for its items and toggle it off to turn off left-click drop.
 
 
-Right click to delete or copy and share the JSON. Use import to create a list directly from the clipboard.
+Right-click a list to delete it, or to copy and share the JSON. Use import to create a list directly from the clipboard. Drag lists to reorder them.
+
+The checkbox next to the **Drop Lists** title turns all lists off, and back on again as they were.
+
+Hold Shift and right-click an inventory item to add it to or remove it from any list without opening the panel.
+
+## Settings
+
+- **Highlight items** outlines the inventory items that a left-click drops.
+- **Value warning** marks items worth at least this much: red in the list, and with **Valuable color** in the inventory, where the whole stack counts.
+- **Hold Shift for list menu** can be turned off to always show the **Drop lists** menu on inventory items.
+- **Toggle all lists** is a hotkey for turning all lists off and back on.
 
 ## Updating the item list
 

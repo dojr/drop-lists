@@ -12,6 +12,7 @@ import java.awt.Rectangle;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
 import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
@@ -26,6 +27,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JTextField;
@@ -47,9 +49,12 @@ import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetItem;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.Keybind;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.input.KeyListener;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -141,6 +146,23 @@ public class DropListsTest
 		}
 	}
 
+	private static class FakeConfig implements DropListsConfig
+	{
+		private boolean paused;
+
+		@Override
+		public boolean paused()
+		{
+			return paused;
+		}
+
+		@Override
+		public void setPaused(boolean paused)
+		{
+			this.paused = paused;
+		}
+	}
+
 	private final Map<Integer, String> itemNames = new HashMap<>();
 	private final List<ItemPrice> prices = new ArrayList<>();
 	private final Map<String, String> config = new HashMap<>();
@@ -148,7 +170,8 @@ public class DropListsTest
 	private final Client client = mock(Client.class);
 	private final ItemManager itemManager = mock(ItemManager.class);
 	private final ConfigManager configManager = mock(ConfigManager.class);
-	private final DropListsConfig pluginConfig = spy(new DropListsConfig() {});
+	private final KeyManager keyManager = mock(KeyManager.class);
+	private final DropListsConfig pluginConfig = spy(new FakeConfig());
 
 	private Injector injector;
 	private DropListManager manager;
@@ -194,6 +217,7 @@ public class DropListsTest
 			binder.bind(ItemManager.class).toInstance(itemManager);
 			binder.bind(ConfigManager.class).toInstance(configManager);
 			binder.bind(DropListsConfig.class).toInstance(pluginConfig);
+			binder.bind(KeyManager.class).toInstance(keyManager);
 			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
 			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
 			binder.bind(EventBus.class).toInstance(mock(EventBus.class));
@@ -674,6 +698,54 @@ public class DropListsTest
 	}
 
 	@Test
+	public void allListsCanBeTurnedOffAndBackOn() throws Exception
+	{
+		createList("On", IRON_ORE);
+		DropList off = createList("Off", COPPER_ORE);
+		onEdt(() -> manager.setListEnabled(off.getId(), false));
+
+		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertNotNull(find(panel, JLabel.class, l -> l.getText().equals("Drop Lists (all off)")));
+
+		// Stays off after a restart, and for new lists
+		onEdt(manager::load);
+		createList("New", TIN_ORE);
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertEquals("Use", leftClickOption(TIN_ORE));
+
+		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		assertEquals("Use", leftClickOption(COPPER_ORE));
+	}
+
+	@Test
+	public void hotkeyTogglesAllLists() throws Exception
+	{
+		when(pluginConfig.toggleHotkey()).thenReturn(new Keybind(KeyEvent.VK_F6, 0));
+		startPlugin();
+		ArgumentCaptor<KeyListener> listener = ArgumentCaptor.forClass(KeyListener.class);
+		verify(keyManager).registerKeyListener(listener.capture());
+		createList("Mining", IRON_ORE);
+		openEditor("Mining");
+		settle();
+
+		KeyEvent press = keyEvent(KeyEvent.KEY_PRESSED, KeyEvent.VK_F6);
+		KeyEvent release = keyEvent(KeyEvent.KEY_RELEASED, KeyEvent.VK_F6);
+		listener.getValue().keyPressed(press);
+		listener.getValue().keyReleased(release);
+		settle();
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertNotNull(find(panel, JLabel.class, l -> l.getText().equals("All lists are off")));
+		verify(client).addChatMessage(any(), anyString(), eq("Drop lists are now off."), any());
+
+		listener.getValue().keyPressed(press);
+		settle();
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		verify(client).addChatMessage(any(), anyString(), eq("Drop lists are now on."), any());
+	}
+
+	@Test
 	public void importReportsBadDataAndIgnoresBadItems() throws Exception
 	{
 		for (String bad : Arrays.asList(null, "", "hello", "{}", "[1]"))
@@ -899,6 +971,19 @@ public class DropListsTest
 		injector.injectMembers(plugin);
 		onEdt(plugin::startUp);
 		return plugin;
+	}
+
+	private KeyEvent keyEvent(int id, int keyCode)
+	{
+		return new KeyEvent(panel, id, 0, 0, keyCode, KeyEvent.CHAR_UNDEFINED)
+		{
+			@Override
+			public int getExtendedKeyCode()
+			{
+				// Only filled in for real key presses
+				return keyCode;
+			}
+		};
 	}
 
 	/** Records what the plugin puts in a menu, as Mockito mocks do not remember what they are set to. */

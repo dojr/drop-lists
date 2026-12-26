@@ -6,7 +6,9 @@ import java.util.List;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
 import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
@@ -15,10 +17,12 @@ import net.runelite.api.events.MenuOpened;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetUtil;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ProfileChanged;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.ui.ClientToolbar;
@@ -26,6 +30,7 @@ import net.runelite.client.ui.JagexColors;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.ColorUtil;
+import net.runelite.client.util.HotkeyListener;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.Text;
 
@@ -39,6 +44,12 @@ public class DropListsPlugin extends Plugin
 {
 	@Inject
 	private Client client;
+
+	@Inject
+	private ClientThread clientThread;
+
+	@Inject
+	private KeyManager keyManager;
 
 	@Inject
 	private ClientToolbar clientToolbar;
@@ -64,6 +75,15 @@ public class DropListsPlugin extends Plugin
 	private DropListsPanel panel;
 	private NavigationButton navButton;
 
+	private final HotkeyListener toggleHotkey = new HotkeyListener(() -> config.toggleHotkey())
+	{
+		@Override
+		public void hotkeyPressed()
+		{
+			SwingUtilities.invokeLater(() -> toggleAllLists());
+		}
+	};
+
 	@Override
 	protected void startUp()
 	{
@@ -82,17 +102,33 @@ public class DropListsPlugin extends Plugin
 
 		clientToolbar.addNavigation(navButton);
 		overlayManager.add(overlay);
+		keyManager.registerKeyListener(toggleHotkey);
 		log.debug("Drop Lists started");
 	}
 
 	@Override
 	protected void shutDown()
 	{
+		keyManager.unregisterKeyListener(toggleHotkey);
 		overlayManager.remove(overlay);
 		clientToolbar.removeNavigation(navButton);
 		dropListManager.shutdown();
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");
+	}
+
+	private void toggleAllLists()
+	{
+		final boolean paused = !dropListManager.isPaused();
+		panel.setPaused(paused);
+		// The panel may be closed
+		clientThread.invoke(() ->
+		{
+			if (client.getGameState() == GameState.LOGGED_IN)
+			{
+				client.addChatMessage(ChatMessageType.GAMEMESSAGE, "", "Drop lists are now " + (paused ? "off." : "on."), null);
+			}
+		});
 	}
 
 	@Provides

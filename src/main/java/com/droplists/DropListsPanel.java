@@ -131,6 +131,20 @@ class DropListsPanel extends PluginPanel
 		contentPanel.repaint();
 	}
 
+	/** Turns all lists off, or back on as they were. */
+	void setPaused(boolean paused)
+	{
+		dropListManager.setPaused(paused);
+		if (editor == null)
+		{
+			listsView.refresh();
+		}
+		else
+		{
+			editor.refreshToggle();
+		}
+	}
+
 	/** The message shown in whichever view is open. */
 	JComponent getStatus()
 	{
