@@ -20,8 +20,11 @@ import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
@@ -126,7 +129,8 @@ class DropListsPanel extends PluginPanel
 		clearStatus();
 		editor = null;
 		selectedListId = null;
-		listsView = new ListsView(this, dropListManager, new LeftClicksView(leftClickTracker, itemManager));
+		listsView = new ListsView(this, dropListManager,
+			new LeftClicksView(dropListManager, leftClickTracker, itemManager));
 		show(listsView);
 	}
 
@@ -272,6 +276,41 @@ class DropListsPanel extends PluginPanel
 		checkBox.setToolTipText(tooltip);
 		checkBox.addActionListener(e -> onToggle.accept(checkBox.isSelected()));
 		return checkBox;
+	}
+
+	static void styleField(JTextField field)
+	{
+		field.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		field.setForeground(Color.WHITE);
+		field.setCaretColor(Color.WHITE);
+	}
+
+	static JTextField createSearchField(String placeholder, Runnable onChange)
+	{
+		JTextField field = new JTextField();
+		styleField(field);
+		field.putClientProperty("JTextField.placeholderText", placeholder);
+		field.putClientProperty("JTextField.showClearButton", true);
+		field.getDocument().addDocumentListener(new DocumentListener()
+		{
+			@Override
+			public void insertUpdate(DocumentEvent e)
+			{
+				onChange.run();
+			}
+
+			@Override
+			public void removeUpdate(DocumentEvent e)
+			{
+				onChange.run();
+			}
+
+			@Override
+			public void changedUpdate(DocumentEvent e)
+			{
+			}
+		});
+		return field;
 	}
 
 	/** A label for text that can be long: it is cut off instead of widening the panel. */

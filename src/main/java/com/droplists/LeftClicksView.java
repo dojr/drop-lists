@@ -3,11 +3,14 @@ package com.droplists;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.GridLayout;
+import java.awt.Point;
+import java.util.ArrayList;
 import java.util.List;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextField;
 import javax.swing.border.EmptyBorder;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
@@ -15,17 +18,25 @@ import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
 
 /**
- * Shows every inventory item whose left-click was changed, and by what.
+ * Shows what changes the left-click of inventory items: the active drop lists, and each item
+ * changed by another plugin. Searching also finds the items on the active drop lists.
  */
 class LeftClicksView extends JPanel
 {
+	private final DropListManager dropListManager;
 	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
+	private final JTextField searchField = DropListsPanel.createSearchField("Search lists and items", this::searchChanged);
 	private final JPanel rows = new JPanel(new DynamicGridLayout(0, 1, 0, 2));
+	private final JScrollPane scrollPane;
 
-	LeftClicksView(LeftClickTracker leftClickTracker, ItemManager itemManager)
+	// Null until loaded
+	private List<ChangedClick> clicks;
+
+	LeftClicksView(DropListManager dropListManager, LeftClickTracker leftClickTracker, ItemManager itemManager)
 	{
 		super(new BorderLayout(0, 8));
+		this.dropListManager = dropListManager;
 		this.leftClickTracker = leftClickTracker;
 		this.itemManager = itemManager;
 		setOpaque(false);
@@ -34,37 +45,71 @@ class LeftClicksView extends JPanel
 		JPanel north = new JPanel(new BorderLayout());
 		north.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		north.add(rows, BorderLayout.NORTH);
-		JScrollPane scrollPane = new JScrollPane(north);
+		scrollPane = new JScrollPane(north);
 		scrollPane.setBorder(BorderFactory.createEmptyBorder());
 		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 
-		add(DropListsPanel.createSmallLabel("<html>Inventory items with a changed left-click.<br>"
-			+ "Hover items to check for other plugins.</html>"), BorderLayout.NORTH);
+		JPanel header = new JPanel(new BorderLayout(0, 6));
+		header.setOpaque(false);
+		header.add(searchField, BorderLayout.NORTH);
+		header.add(DropListsPanel.createSmallLabel("<html>What changes the left-click of items.<br>"
+			+ "Hover items to check for other plugins.</html>"), BorderLayout.CENTER);
+
+		add(header, BorderLayout.NORTH);
 		add(scrollPane, BorderLayout.CENTER);
 	}
 
 	void refresh()
 	{
-		leftClickTracker.getChangedClicks(this::showClicks);
+		leftClickTracker.getChangedClicks(changedClicks ->
+		{
+			clicks = changedClicks;
+			showRows();
+		});
 	}
 
-	private void showClicks(List<ChangedClick> clicks)
+	private void searchChanged()
 	{
-		rows.removeAll();
-		ChangedClick.Source source = null;
-		for (ChangedClick click : clicks)
+		scrollPane.getViewport().setViewPosition(new Point());
+		showRows();
+	}
+
+	private void showRows()
+	{
+		if (clicks == null)
 		{
-			if (click.getSource() != source)
-			{
-				source = click.getSource();
-				rows.add(buildHeading(source));
-			}
-			rows.add(buildRow(click));
+			return;
 		}
 
-		if (clicks.isEmpty())
+		rows.removeAll();
+		String search = searchField.getText().trim().toLowerCase();
+		for (ChangedClick.Source source : ChangedClick.Source.values())
 		{
-			rows.add(DropListsPanel.createSmallLabel("No changes found"));
+			List<JPanel> found = new ArrayList<>();
+			if (source == ChangedClick.Source.DROP_LISTS && !dropListManager.isPaused())
+			{
+				dropListManager.getLists().stream()
+					.filter(list -> list.isEnabled() && list.getName().toLowerCase().contains(search))
+					.forEach(list -> found.add(buildListRow(list)));
+			}
+			// The lists stand for their items, unless looking for one
+			if (source != ChangedClick.Source.DROP_LISTS || !search.isEmpty())
+			{
+				clicks.stream()
+					.filter(click -> click.getSource() == source && click.getName().toLowerCase().contains(search))
+					.forEach(click -> found.add(buildRow(click)));
+			}
+
+			if (!found.isEmpty())
+			{
+				rows.add(buildHeading(source));
+				found.forEach(rows::add);
+			}
+		}
+
+		if (rows.getComponentCount() == 0)
+		{
+			rows.add(DropListsPanel.createSmallLabel(search.isEmpty() ? "No changes found" : "Nothing found"));
 		}
 		rows.revalidate();
 		rows.repaint();
@@ -89,6 +134,17 @@ class LeftClicksView extends JPanel
 				+ "Menu Entry Swapper's built-in swaps are listed here too.</html>");
 		}
 		return heading;
+	}
+
+	private static JPanel buildListRow(DropList list)
+	{
+		JPanel row = new JPanel(new BorderLayout(6, 0));
+		row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		row.setBorder(new EmptyBorder(6, 6, 6, 6));
+		row.setToolTipText(list.getName());
+		row.add(DropListsPanel.createNameLabel(list.getName()), BorderLayout.CENTER);
+		row.add(ListsView.createCountLabel(list), BorderLayout.EAST);
+		return row;
 	}
 
 	private JPanel buildRow(ChangedClick click)

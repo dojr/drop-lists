@@ -30,7 +30,7 @@ Hold Shift and right-click an inventory item to add it to or remove it from any 
 
 ## Left-clicks tab
 
-Shows every inventory item whose left-click was changed, and by what. Changes from your drop lists and from RuneLite's Menu Entry Swapper item settings are always listed. Other plugins only change the item under the mouse, so hover an item to check it. Rows in red are on an active drop list, but something else overrides the drop.
+Shows what changes the left-click of your inventory items: the drop lists that are on, and each item changed by another plugin. Search at the top to find a list or any changed item, including the items on those lists. RuneLite's Menu Entry Swapper item settings are always listed. Other plugins only change the item under the mouse, so hover an item to check it. Rows in red are on an active drop list, but something else overrides the drop.
 
 ## Settings
 

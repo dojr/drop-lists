@@ -2,7 +2,6 @@ package com.droplists;
 
 import java.awt.AWTEvent;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.Point;
@@ -27,8 +26,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.DynamicGridLayout;
@@ -54,7 +51,7 @@ class EditorView extends JPanel
 
 	private final JLabel toggleLabel = DropListsPanel.createSmallLabel("");
 	private final JTextField nameField = new JTextField();
-	private final JTextField searchField = new JTextField();
+	private final JTextField searchField = DropListsPanel.createSearchField("Add items by name", this::searchChanged);
 	private final JPanel rows = new JPanel(new DynamicGridLayout(0, 1, 0, 2));
 	private final JScrollPane scrollPane;
 
@@ -134,7 +131,7 @@ class EditorView extends JPanel
 
 	private JPanel buildFields(DropList list)
 	{
-		styleField(nameField);
+		DropListsPanel.styleField(nameField);
 		nameField.setText(list.getName());
 		nameField.addActionListener(e -> focusSearch());
 		nameField.addFocusListener(new FocusAdapter()
@@ -146,31 +143,9 @@ class EditorView extends JPanel
 			}
 		});
 
-		styleField(searchField);
-		searchField.putClientProperty("JTextField.placeholderText", "Add items by name");
-		searchField.putClientProperty("JTextField.showClearButton", true);
 		searchField.setToolTipText("<html>Separate several names with commas.<br>"
 			+ "Use * for any text, such as Prayer potion*</html>");
 		searchField.addActionListener(e -> addTypedItems());
-		searchField.getDocument().addDocumentListener(new DocumentListener()
-		{
-			@Override
-			public void insertUpdate(DocumentEvent e)
-			{
-				searchChanged();
-			}
-
-			@Override
-			public void removeUpdate(DocumentEvent e)
-			{
-				searchChanged();
-			}
-
-			@Override
-			public void changedUpdate(DocumentEvent e)
-			{
-			}
-		});
 
 		JPanel fields = new JPanel(new DynamicGridLayout(0, 1, 0, 6));
 		fields.setOpaque(false);
@@ -185,13 +160,6 @@ class EditorView extends JPanel
 		north.add(fields, BorderLayout.NORTH);
 		north.add(panel.getStatus(), BorderLayout.SOUTH);
 		return north;
-	}
-
-	private static void styleField(JTextField field)
-	{
-		field.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		field.setForeground(Color.WHITE);
-		field.setCaretColor(Color.WHITE);
 	}
 
 	void saveName()

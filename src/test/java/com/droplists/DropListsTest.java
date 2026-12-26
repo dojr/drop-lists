@@ -898,7 +898,7 @@ public class DropListsTest
 		DropList list = createList("Junk", IRON_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
 
 		openLeftClicksTab();
-		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop",
+		assertEquals(List.of("Drop Lists", "Junk: 3 items",
 			"Menu Entry Swapper", "Copper ore: Use -> Drop", "Dragon dagger: Wield -> Use, not Drop"), leftClicks());
 
 		// Updates when lists are turned off
@@ -909,7 +909,7 @@ public class DropListsTest
 		when(pluginManager.isPluginActive(swapper)).thenReturn(false);
 		onEdt(() -> panel.setPaused(false));
 		settle();
-		assertEquals(List.of("Drop Lists", "Dragon dagger(p++): Wield -> Drop", "Iron ore: Use -> Drop"), leftClicks());
+		assertEquals(List.of("Drop Lists", "Junk: 3 items"), leftClicks());
 		assertEquals(3, list.getItemIds().size());
 	}
 
@@ -923,29 +923,67 @@ public class DropListsTest
 		hover(COPPER_ORE, "Use");
 		hover(IRON_ORE, "Drop");
 		hover(DRAGON_DAGGER, "Wield");
-		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop"), leftClicks());
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
 
 		// Shift changes the click for that moment only
 		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
 		hover(DRAGON_DAGGER, "Drop");
 		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(false);
-		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop"), leftClicks());
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
 
 		hover(DRAGON_DAGGER, "<col=ff9040>Sharpen");
-		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop", "Other plugins", "Dragon dagger: Wield -> Sharpen"),
+		assertEquals(List.of("Drop Lists", "Junk: 1 item", "Other plugins", "Dragon dagger: Wield -> Sharpen"),
 			leftClicks());
 
 		// Something stops the item from being dropped
 		hover(IRON_ORE, "Use");
-		assertEquals(List.of("Other plugins", "Dragon dagger: Wield -> Sharpen", "Iron ore: Stays Use, not Drop"),
+		assertEquals(List.of("Drop Lists", "Junk: 1 item", "Other plugins", "Dragon dagger: Wield -> Sharpen", "Iron ore: Stays Use, not Drop"),
 			leftClicks());
 
 		hover(DRAGON_DAGGER, "Wield");
-		assertEquals(List.of("Other plugins", "Iron ore: Stays Use, not Drop"), leftClicks());
+		assertEquals(List.of("Drop Lists", "Junk: 1 item", "Other plugins", "Iron ore: Stays Use, not Drop"), leftClicks());
 
 		plugin.onPluginChanged(new PluginChanged(mock(Plugin.class), false));
 		settle();
-		assertEquals(List.of("Drop Lists", "Iron ore: Use -> Drop"), leftClicks());
+		assertEquals(List.of("Drop Lists", "Junk: 1 item"), leftClicks());
+	}
+
+	@Test
+	public void leftClicksTabShowsOnlyActiveListsAndCanBeSearched() throws Exception
+	{
+		startPlugin();
+		DropList off = createList("Off", COPPER_ORE);
+		onEdt(() -> manager.setListEnabled(off.getId(), false));
+		createList("Junk", IRON_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
+		createList("Iron", TIN_ORE);
+		openLeftClicksTab();
+		hover(DRAGON_DAGGER, "Sharpen");
+		List<String> all = List.of("Drop Lists", "Junk: 3 items", "Iron: 1 item",
+			"Other plugins", "Dragon dagger: Wield -> Sharpen");
+		assertEquals(all, leftClicks());
+
+		// Finds lists, and the items on them
+		onEdt(() -> searchField().setText(" IRON "));
+		assertEquals(List.of("Drop Lists", "Iron: 1 item", "Iron ore: Use -> Drop"), leftClicks());
+
+		onEdt(() -> searchField().setText("dagger"));
+		assertEquals(List.of("Drop Lists", "Dragon dagger(p++): Wield -> Drop",
+			"Other plugins", "Dragon dagger: Wield -> Sharpen"), leftClicks());
+
+		// Keeps the search when something changes
+		hover(DRAGON_DAGGER, "Wield");
+		assertEquals(List.of("Drop Lists", "Dragon dagger(p++): Wield -> Drop"), leftClicks());
+
+		// On a list that is off
+		onEdt(() -> searchField().setText("copper"));
+		assertEquals(List.of("Nothing found"), leftClicks());
+
+		onEdt(() -> searchField().setText(""));
+		assertEquals(all.subList(0, 3), leftClicks());
+
+		onEdt(() -> panel.setPaused(true));
+		settle();
+		assertEquals(List.of("No changes found"), leftClicks());
 	}
 
 	@Test

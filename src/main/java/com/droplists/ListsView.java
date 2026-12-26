@@ -78,7 +78,7 @@ class ListsView extends JPanel
 		tabs.setLayout(new GridLayout(1, 2));
 		MaterialTab listsTab = createTab("Lists", tabs, lists);
 		leftClicksTab = createTab("Left-clicks", tabs, leftClicksView);
-		leftClicksTab.setToolTipText("Every item whose left-click was changed, by any plugin");
+		leftClicksTab.setToolTipText("What changes the left-click of inventory items, in any plugin");
 		leftClicksTab.setOnSelectEvent(() ->
 		{
 			leftClicksView.refresh();
@@ -192,9 +192,7 @@ class ListsView extends JPanel
 	{
 		JLabel nameLabel = DropListsPanel.createNameLabel(list.getName());
 		nameLabel.setFont(FontManager.getRunescapeBoldFont());
-
-		int itemCount = list.getItemIds().size();
-		JLabel countLabel = DropListsPanel.createSmallLabel(itemCount + (itemCount == 1 ? " item" : " items"));
+		JLabel countLabel = createCountLabel(list);
 
 		JButton editButton = new JButton();
 		editButton.setLayout(new BorderLayout(6, 0));
@@ -261,6 +259,12 @@ class ListsView extends JPanel
 		row.add(editButton, BorderLayout.CENTER);
 		makeDraggable(row, editButton);
 		return row;
+	}
+
+	static JLabel createCountLabel(DropList list)
+	{
+		int itemCount = list.getItemIds().size();
+		return DropListsPanel.createSmallLabel(itemCount + (itemCount == 1 ? " item" : " items"));
 	}
 
 	private Color getNameColor(DropList list)
