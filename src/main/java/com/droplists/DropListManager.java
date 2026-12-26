@@ -7,6 +7,7 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -75,9 +76,9 @@ class DropListManager
 		return list;
 	}
 
-	String exportList(String listId)
+	String exportList(DropList list)
 	{
-		return findList(listId).map(gson::toJson).orElse(null);
+		return gson.toJson(list);
 	}
 
 	DropList importList(String data)
@@ -111,11 +112,25 @@ class DropListManager
 		return list;
 	}
 
-	void deleteList(String listId)
+	void deleteList(DropList list)
 	{
-		lists.removeIf(list -> list.getId().equals(listId));
+		lists.remove(list);
 		save();
 		publishItems();
+	}
+
+	/** Puts a deleted list back in its place. */
+	void restoreList(DropList list, int index)
+	{
+		lists.add(Math.min(index, lists.size()), list);
+		save();
+		publishItems();
+	}
+
+	void sortLists(List<String> listIds)
+	{
+		lists.sort(Comparator.comparingInt(list -> listIds.indexOf(list.getId())));
+		save();
 	}
 
 	void renameList(String listId, String name)

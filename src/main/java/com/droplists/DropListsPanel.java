@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import javax.inject.Inject;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -37,7 +38,7 @@ class DropListsPanel extends PluginPanel
 	private final ItemManager itemManager;
 
 	private final JPanel contentPanel = new JPanel(new BorderLayout());
-	private final JLabel statusLabel = new JLabel();
+	private final JPanel status = new JPanel(new BorderLayout(6, 0));
 
 	// The open editor, or null while all lists are shown
 	private EditorView editor;
@@ -60,8 +61,7 @@ class DropListsPanel extends PluginPanel
 		contentPanel.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		add(contentPanel, BorderLayout.CENTER);
 
-		statusLabel.setFont(FontManager.getRunescapeSmallFont());
-		statusLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
+		status.setOpaque(false);
 
 		showLists();
 	}
@@ -100,7 +100,7 @@ class DropListsPanel extends PluginPanel
 	void openEditor(String listId)
 	{
 		DropList list = dropListManager.findList(listId).orElseThrow();
-		setStatus(null);
+		clearStatus();
 		selectedListId = listId;
 		editor = new EditorView(this, dropListManager, itemLookup, itemManager, list);
 		show(editor);
@@ -115,7 +115,7 @@ class DropListsPanel extends PluginPanel
 
 	private void showLists()
 	{
-		setStatus(null);
+		clearStatus();
 		editor = null;
 		selectedListId = null;
 		refreshLists();
@@ -135,16 +135,50 @@ class DropListsPanel extends PluginPanel
 	}
 
 	/** The message shown in whichever view is open. */
-	JComponent getStatusComponent()
+	JComponent getStatus()
 	{
-		return statusLabel;
+		return status;
 	}
 
-	void setStatus(String message)
+	void clearStatus()
 	{
+		status.removeAll();
+		status.setVisible(false);
+	}
+
+	void showError(String message)
+	{
+		showStatus(message, ColorScheme.PROGRESS_ERROR_COLOR, 150);
+	}
+
+	void showMessage(String message)
+	{
+		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 150);
+	}
+
+	void showMessage(String message, String actionName, Runnable action)
+	{
+		// Leave room for the button
+		showStatus(message, ColorScheme.LIGHT_GRAY_COLOR, 110);
+
+		JButton button = new JButton(actionName);
+		button.addActionListener(e ->
+		{
+			clearStatus();
+			action.run();
+		});
+		status.add(button, BorderLayout.EAST);
+	}
+
+	private void showStatus(String message, Color color, int width)
+	{
+		clearStatus();
 		// The fixed width makes the label wrap instead of being cut off
-		statusLabel.setText(message == null ? "" : "<html><body style='width: 150px'>" + escape(message) + "</body></html>");
-		statusLabel.setVisible(message != null);
+		JLabel label = createSmallLabel("<html><body style='width: " + width + "px'>" + escape(message) + "</body></html>");
+		label.setForeground(color);
+		status.add(label, BorderLayout.CENTER);
+		status.setVisible(true);
+		status.revalidate();
 	}
 
 	/** Safe to call from any thread. */

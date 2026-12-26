@@ -173,7 +173,7 @@ class EditorView extends JPanel
 		JPanel north = new JPanel(new BorderLayout(0, 6));
 		north.setOpaque(false);
 		north.add(fields, BorderLayout.NORTH);
-		north.add(panel.getStatusComponent(), BorderLayout.SOUTH);
+		north.add(panel.getStatus(), BorderLayout.SOUTH);
 		return north;
 	}
 
@@ -219,7 +219,7 @@ class EditorView extends JPanel
 
 	private void searchChanged()
 	{
-		panel.setStatus(null);
+		panel.clearStatus();
 		scrollPane.getViewport().setViewPosition(new Point());
 		showRows();
 	}
@@ -299,7 +299,7 @@ class EditorView extends JPanel
 		{
 			if (results.size() > MAX_ITEMS_ADDED_AT_ONCE)
 			{
-				panel.setStatus("That matches " + results.size() + " items. Up to " + MAX_ITEMS_ADDED_AT_ONCE
+				panel.showError("That matches " + results.size() + " items. Up to " + MAX_ITEMS_ADDED_AT_ONCE
 					+ " can be added at once.");
 				return;
 			}
@@ -343,7 +343,7 @@ class EditorView extends JPanel
 			callback.accept(unknown);
 			if (!unknown.isEmpty())
 			{
-				panel.setStatus(describeUnknown(unknown));
+				panel.showError(describeUnknown(unknown));
 			}
 		});
 	}

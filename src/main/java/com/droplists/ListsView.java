@@ -2,6 +2,7 @@ package com.droplists;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.GridLayout;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
@@ -9,13 +10,17 @@ import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.UnsupportedFlavorException;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionAdapter;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
+import javax.swing.JLayeredPane;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
@@ -23,8 +28,9 @@ import javax.swing.JScrollPane;
 import javax.swing.border.EmptyBorder;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.ui.ColorScheme;
-import net.runelite.client.ui.DynamicGridLayout;
 import net.runelite.client.ui.FontManager;
+import net.runelite.client.ui.components.DragAndDropReorderPane;
+import net.runelite.client.ui.components.MouseDragEventForwarder;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
 import net.runelite.client.util.SwingUtil;
@@ -36,9 +42,11 @@ import net.runelite.client.util.SwingUtil;
 class ListsView extends JPanel
 {
 	private static final String GITHUB_URL = "https://github.com/dojr/drop-lists";
+	private static final Color OFF_COLOR = new Color(125, 125, 125);
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
+	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
 
 	ListsView(DropListsPanel panel, DropListManager dropListManager)
 	{
@@ -85,7 +93,7 @@ class ListsView extends JPanel
 		JPanel actions = new JPanel(new BorderLayout(0, 4));
 		actions.setOpaque(false);
 		actions.add(buttons, BorderLayout.CENTER);
-		actions.add(panel.getStatusComponent(), BorderLayout.SOUTH);
+		actions.add(panel.getStatus(), BorderLayout.SOUTH);
 
 		JPanel header = new JPanel(new BorderLayout(0, 8));
 		header.setOpaque(false);
@@ -96,21 +104,19 @@ class ListsView extends JPanel
 
 	private JScrollPane buildLists()
 	{
-		JPanel rows = new JPanel(new DynamicGridLayout(0, 1, 0, 4));
-		rows.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		for (DropList list : dropListManager.getLists())
-		{
-			rows.add(buildRow(list));
-		}
-
-		if (dropListManager.getLists().isEmpty())
-		{
-			rows.add(DropListsPanel.createSmallLabel("No lists yet. Create one to get started."));
-		}
-
 		JPanel north = new JPanel(new BorderLayout());
 		north.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		north.add(rows, BorderLayout.NORTH);
+		if (dropListManager.getLists().isEmpty())
+		{
+			north.add(DropListsPanel.createSmallLabel("No lists yet. Create one to get started."), BorderLayout.NORTH);
+		}
+		else
+		{
+			dropListManager.getLists().forEach(list -> rows.add(buildRow(list)));
+			rows.addDragListener(row -> dropListManager.sortLists(
+				Arrays.stream(rows.getComponents()).map(Component::getName).collect(Collectors.toList())));
+			north.add(rows, BorderLayout.NORTH);
+		}
 
 		JScrollPane scrollPane = new JScrollPane(north);
 		scrollPane.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
@@ -137,7 +143,7 @@ class ListsView extends JPanel
 		editButton.setBorder(BorderFactory.createCompoundBorder(
 			BorderFactory.createLineBorder(ColorScheme.MEDIUM_GRAY_COLOR, 1),
 			new EmptyBorder(4, 6, 4, 6)));
-		editButton.setToolTipText("Edit this list's items");
+		editButton.setToolTipText("Click to edit, drag to reorder, right-click for more");
 		editButton.addActionListener(e -> panel.openEditor(list.getId()));
 		editButton.addMouseListener(new MouseAdapter()
 		{
@@ -154,16 +160,26 @@ class ListsView extends JPanel
 			}
 		});
 
-		JCheckBox enabledBox = DropListsPanel.createCheckBox(list.isEnabled(), "Toggle left-click drop on/off",
-			enabled -> dropListManager.setListEnabled(list.getId(), enabled));
+		nameLabel.setForeground(getNameColor(list));
+		JCheckBox enabledBox = DropListsPanel.createCheckBox(list.isEnabled(), "Toggle left-click drop on/off", enabled ->
+		{
+			dropListManager.setListEnabled(list.getId(), enabled);
+			nameLabel.setForeground(getNameColor(list));
+		});
 
 		JMenuItem copyItem = new JMenuItem("Copy list");
-		copyItem.addActionListener(e -> copyListToClipboard(list.getId()));
+		copyItem.addActionListener(e -> copyListToClipboard(list));
 
 		JMenuItem deleteItem = new JMenuItem("Delete list");
 		deleteItem.addActionListener(e ->
 		{
-			dropListManager.deleteList(list.getId());
+			int index = dropListManager.getLists().indexOf(list);
+			dropListManager.deleteList(list);
+			panel.showMessage("Deleted " + list.getName(), "Undo", () ->
+			{
+				dropListManager.restoreList(list, index);
+				panel.refreshLists();
+			});
 			panel.refreshLists();
 		});
 
@@ -172,23 +188,57 @@ class ListsView extends JPanel
 		popupMenu.add(deleteItem);
 
 		JPanel row = new JPanel(new BorderLayout(6, 0));
+		row.setName(list.getId());
 		row.setOpaque(false);
+		row.setBorder(new EmptyBorder(0, 0, 4, 0));
 		row.setComponentPopupMenu(popupMenu);
 		editButton.setComponentPopupMenu(popupMenu);
 		row.add(enabledBox, BorderLayout.WEST);
 		row.add(editButton, BorderLayout.CENTER);
+		makeDraggable(row, editButton);
 		return row;
 	}
 
-	private void copyListToClipboard(String listId)
+	private static Color getNameColor(DropList list)
 	{
-		String data = dropListManager.exportList(listId);
-		if (data == null)
-		{
-			return;
-		}
+		return list.isEnabled() ? Color.WHITE : OFF_COLOR;
+	}
 
-		Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(data), null);
+	/** Lets a row be moved by dragging its button, without that counting as a click. */
+	private void makeDraggable(JPanel row, JButton button)
+	{
+		MouseAdapter forwarder = new MouseDragEventForwarder(rows);
+		button.addMouseListener(forwarder);
+		button.addMouseMotionListener(forwarder);
+		button.addMouseMotionListener(new MouseMotionAdapter()
+		{
+			@Override
+			public void mouseDragged(MouseEvent e)
+			{
+				if (JLayeredPane.getLayer(row) == JLayeredPane.DRAG_LAYER)
+				{
+					button.getModel().setArmed(false);
+					button.getModel().setPressed(false);
+					rows.scrollRectToVisible(row.getBounds());
+				}
+			}
+		});
+	}
+
+	private void copyListToClipboard(DropList list)
+	{
+		try
+		{
+			Toolkit.getDefaultToolkit().getSystemClipboard()
+				.setContents(new StringSelection(dropListManager.exportList(list)), null);
+			panel.showMessage("Copied " + list.getName() + " to the clipboard");
+		}
+		catch (IllegalStateException ex)
+		{
+			// Another application is holding the clipboard
+			log.debug("Failed to copy list", ex);
+			panel.showError("The clipboard is in use, try again.");
+		}
 	}
 
 	private void importListFromClipboard()
@@ -213,7 +263,7 @@ class ListsView extends JPanel
 		DropList created = data == null ? null : dropListManager.importList(data.trim());
 		if (created == null)
 		{
-			panel.setStatus("The clipboard does not contain a drop list. Use \"Copy list\" on a list to share it.");
+			panel.showError("The clipboard does not contain a drop list. Use \"Copy list\" on a list to share it.");
 			return;
 		}
 

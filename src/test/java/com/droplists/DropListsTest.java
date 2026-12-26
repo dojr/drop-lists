@@ -8,6 +8,8 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import net.runelite.api.Client;
@@ -47,6 +50,7 @@ import net.runelite.http.api.item.ItemPrice;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import org.junit.Before;
 import org.junit.Test;
@@ -485,6 +489,61 @@ public class DropListsTest
 	}
 
 	@Test
+	public void deletingCanBeUndone() throws Exception
+	{
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second", COPPER_ORE);
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+
+		onEdt(() -> menuItem("First", "Delete list").doClick(0));
+		assertEquals(List.of(second), manager.getLists());
+		assertEquals("Use", leftClickOption(IRON_ORE));
+		assertNull(findButton(text -> text.contains("First")));
+
+		onEdt(() -> findButton("Undo"::equals).doClick(0));
+		assertEquals(List.of(first, second), manager.getLists());
+		assertEquals("Drop", leftClickOption(IRON_ORE));
+		assertNotNull(findButton(text -> text.contains("First")));
+		assertNull(findButton("Undo"::equals));
+	}
+
+	@Test
+	public void draggingReordersWithoutOpeningTheList() throws Exception
+	{
+		DropList a = createList("Aaa");
+		DropList b = createList("Bbb");
+		DropList c = createList("Ccc");
+		onEdt(() ->
+		{
+			panel.setSize(225, 600);
+			layOut(panel);
+
+			JButton button = findButton(text -> text.contains("Aaa"));
+			mouse(button, MouseEvent.MOUSE_PRESSED, 0);
+			for (int y = 2; y <= 25; y++)
+			{
+				// The row moves along with the mouse
+				int rowOffset = button.getParent().getY();
+				mouse(button, MouseEvent.MOUSE_DRAGGED, y - rowOffset);
+				layOut(panel);
+			}
+			mouse(button, MouseEvent.MOUSE_RELEASED, 0);
+		});
+		assertEquals(List.of(b, a, c), manager.getLists());
+		assertNull(panel.getSelectedListId());
+		assertTrue(config.get(DropListsConfig.LISTS_KEY).indexOf("Bbb") < config.get(DropListsConfig.LISTS_KEY).indexOf("Aaa"));
+
+		// A plain click still opens it
+		onEdt(() ->
+		{
+			JButton button = findButton(text -> text.contains("Aaa"));
+			mouse(button, MouseEvent.MOUSE_PRESSED, 0);
+			mouse(button, MouseEvent.MOUSE_RELEASED, 0);
+		});
+		assertEquals(a.getId(), panel.getSelectedListId());
+	}
+
+	@Test
 	public void onlyExactItemsAreSwapped() throws Exception
 	{
 		DropList list = createList("Junk", PRAYER_POTION_1, DRAGON_DAGGER);
@@ -686,6 +745,21 @@ public class DropListsTest
 	private JButton findButton(Predicate<String> text)
 	{
 		return find(panel, JButton.class, b -> text.test(buttonText(b)));
+	}
+
+	private JMenuItem menuItem(String list, String item)
+	{
+		return Arrays.stream(findButton(text -> text.contains(list)).getComponentPopupMenu().getComponents())
+			.map(c -> (JMenuItem) c)
+			.filter(i -> i.getText().equals(item))
+			.findFirst().orElseThrow();
+	}
+
+	private static void mouse(Component component, int id, int y)
+	{
+		int modifiers = id == MouseEvent.MOUSE_RELEASED ? 0 : InputEvent.BUTTON1_DOWN_MASK;
+		int button = id == MouseEvent.MOUSE_DRAGGED ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1;
+		component.dispatchEvent(new MouseEvent(component, id, 0, modifiers, 20, 10 + y, 1, false, button));
 	}
 
 	/** The rows on the overview are buttons with labels inside. */
