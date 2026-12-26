@@ -1,14 +1,10 @@
 package com.droplists;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Consumer;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -36,9 +32,8 @@ import net.runelite.client.plugins.PluginManager;
 import net.runelite.client.util.Text;
 
 /**
- * Finds out which inventory items have a changed left-click. What Drop Lists and RuneLite's Menu
- * Entry Swapper do is known from their settings. Other plugins only change the menu of the item
- * under the mouse, so their changes are recorded as they are seen.
+ * Tracks inventory left-click overrides from RuneLite's Menu Entry Swapper and other plugins
+ * so the list editor can warn when an item's Drop swap is overridden.
  */
 @Singleton
 class LeftClickTracker
@@ -50,10 +45,16 @@ class LeftClickTracker
 	private static final String USE = "Use";
 	private static final String DROP = "Drop";
 
+	enum Source
+	{
+		MENU_ENTRY_SWAPPER,
+		OTHER
+	}
+
 	@Value
 	static class OverrideInfo
 	{
-		ChangedClick.Source source;
+		Source source;
 		String option;
 	}
 
@@ -89,15 +90,11 @@ class LeftClickTracker
 
 	private static final class ItemMeta
 	{
-		final int id;
-		final String name;
 		final String originalOption;
 		final boolean droppable;
 
-		ItemMeta(int id, String name, String originalOption, boolean droppable)
+		ItemMeta(String originalOption, boolean droppable)
 		{
-			this.id = id;
-			this.name = name;
 			this.originalOption = originalOption;
 			this.droppable = droppable;
 		}
@@ -147,6 +144,8 @@ class LeftClickTracker
 	/** Must be called on the client thread when item definitions may have changed. */
 	void clearItems()
 	{
+		lastItemId = -1;
+		lastRawOption = null;
 		itemMetaCache.clear();
 	}
 
@@ -257,7 +256,7 @@ class LeftClickTracker
 		if (meta == null)
 		{
 			ItemComposition item = itemManager.getItemComposition(itemId);
-			meta = new ItemMeta(item.getId(), item.getMembersName(), getOriginalOption(item),
+			meta = new ItemMeta(getOriginalOption(item),
 				DropListsOverlay.hasDropAction(item.getInventoryActions()));
 			itemMetaCache.put(itemId, meta);
 		}
@@ -388,25 +387,6 @@ class LeftClickTracker
 	}
 
 	/**
-	 * Collects all changed left-clicks, sorted by source and name, and passes them to the callback on the EDT.
-	 */
-	void getChangedClicks(Consumer<List<ChangedClick>> callback)
-	{
-		clientThread.invoke(() ->
-		{
-			// Item definitions are not available while the client is still starting
-			if (client.getGameState().ordinal() < GameState.LOGIN_SCREEN.ordinal())
-			{
-				return false;
-			}
-
-			final List<ChangedClick> clicks = collectChangedClicks();
-			SwingUtilities.invokeLater(() -> callback.accept(clicks));
-			return true;
-		});
-	}
-
-	/**
 	 * Collects active left-click overrides (non-Drop swaps from MES or other plugins) and passes
 	 * them to the callback on the EDT.
 	 */
@@ -414,6 +394,7 @@ class LeftClickTracker
 	{
 		clientThread.invoke(() ->
 		{
+			// Item definitions are not available while the client is still starting
 			if (client.getGameState().ordinal() < GameState.LOGIN_SCREEN.ordinal())
 			{
 				return false;
@@ -457,7 +438,7 @@ class LeftClickTracker
 					String option = resolveSwapperOption(itemManager.getItemComposition(itemId), cfg);
 					if (option != null && !DROP.equals(option))
 					{
-						map.put(itemId, new OverrideInfo(ChangedClick.Source.MENU_ENTRY_SWAPPER, option));
+						map.put(itemId, new OverrideInfo(Source.MENU_ENTRY_SWAPPER, option));
 					}
 				}
 				if (!map.isEmpty())
@@ -476,7 +457,7 @@ class LeftClickTracker
 				String option = entry.getValue();
 				if (!DROP.equals(option) && !option.equals(getExpectedOption(itemId, swapperActive)))
 				{
-					map.put(itemId, new OverrideInfo(ChangedClick.Source.OTHER, option));
+					map.put(itemId, new OverrideInfo(Source.OTHER, option));
 				}
 			}
 			if (!map.isEmpty())
@@ -488,116 +469,5 @@ class LeftClickTracker
 		return byVariationId.isEmpty() && byExactItemId.isEmpty()
 			? Overrides.EMPTY
 			: new Overrides(byVariationId, byExactItemId);
-	}
-
-	private List<ChangedClick> collectChangedClicks()
-	{
-		boolean swapperActive = isSwapperActive();
-		Set<Integer> dropListItems = menuEntrySwapService.getActiveItemIds();
-		List<ChangedClick> clicks = new ArrayList<>();
-
-		// Collect MES item keys once so drop-list items only query MES config when present.
-		Map<Integer, String> swapperConfigs = null;
-		if (swapperActive)
-		{
-			String prefix = SWAPPER_CONFIG_GROUP + "." + SWAPPER_ITEM_PREFIX;
-			List<String> keys = configManager.getConfigurationKeys(prefix);
-			if (!keys.isEmpty())
-			{
-				swapperConfigs = new HashMap<>(keys.size() * 4 / 3 + 1);
-				for (String key : keys)
-				{
-					int itemId;
-					try
-					{
-						itemId = Integer.parseInt(key.substring(prefix.length()));
-					}
-					catch (NumberFormatException ex)
-					{
-						continue;
-					}
-					String cfg = configManager.getConfiguration(SWAPPER_CONFIG_GROUP, SWAPPER_ITEM_PREFIX + itemId);
-					if (cfg != null && !cfg.isEmpty())
-					{
-						swapperConfigs.put(itemId, cfg);
-					}
-				}
-			}
-		}
-
-		Set<Integer> mappedDropListItems = swapperConfigs != null && !dropListItems.isEmpty()
-			? new HashSet<>(dropListItems.size() * 4 / 3 + 1)
-			: null;
-
-		for (int itemId : dropListItems)
-		{
-			int mappedId = mappedDropListItems != null ? ItemVariationMapping.map(itemId) : itemId;
-			if (mappedDropListItems != null)
-			{
-				mappedDropListItems.add(mappedId);
-			}
-
-			if (seenOptions.containsKey(itemId))
-			{
-				continue;
-			}
-
-			ItemMeta meta = getItemMeta(itemId);
-			if (!meta.droppable)
-			{
-				continue;
-			}
-
-			// Items that something else decides on are listed there instead
-			String swapperCfg = swapperConfigs != null ? swapperConfigs.get(mappedId) : null;
-			if (swapperCfg != null)
-			{
-				String swapperOption = resolveSwapperOption(itemManager.getItemComposition(itemId), swapperCfg);
-				if (swapperOption != null && !DROP.equals(swapperOption))
-				{
-					continue;
-				}
-			}
-			clicks.add(createClick(ChangedClick.Source.DROP_LISTS, meta, DROP, false));
-		}
-
-		if (swapperConfigs != null)
-		{
-			for (Map.Entry<Integer, String> entry : swapperConfigs.entrySet())
-			{
-				int itemId = entry.getKey();
-				ItemComposition item = itemManager.getItemComposition(itemId);
-				String option = resolveSwapperOption(item, entry.getValue());
-				if (option != null)
-				{
-					boolean overridesDrop = !option.equals(DROP)
-						&& mappedDropListItems != null
-						&& mappedDropListItems.contains(itemId);
-					ItemMeta meta = itemMetaCache.computeIfAbsent(itemId,
-						id -> new ItemMeta(item.getId(), item.getMembersName(), getOriginalOption(item),
-							DropListsOverlay.hasDropAction(item.getInventoryActions())));
-					clicks.add(createClick(ChangedClick.Source.MENU_ENTRY_SWAPPER, meta, option, overridesDrop));
-				}
-			}
-		}
-
-		seenOptions.forEach((itemId, option) ->
-		{
-			// The settings may have changed since, and explain it by now
-			if (!option.equals(getExpectedOption(itemId, swapperActive)))
-			{
-				ItemMeta meta = getItemMeta(itemId);
-				boolean overridesDrop = menuEntrySwapService.isActive(itemId) && meta.droppable && !option.equals(DROP);
-				clicks.add(createClick(ChangedClick.Source.OTHER, meta, option, overridesDrop));
-			}
-		});
-
-		clicks.sort(Comparator.comparing(ChangedClick::getSource).thenComparing(ChangedClick::getName));
-		return clicks;
-	}
-
-	private static ChangedClick createClick(ChangedClick.Source source, ItemMeta meta, String option, boolean overridesDrop)
-	{
-		return new ChangedClick(source, meta.id, meta.name, meta.originalOption, option, overridesDrop);
 	}
 }

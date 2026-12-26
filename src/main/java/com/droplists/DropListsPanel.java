@@ -97,10 +97,6 @@ class DropListsPanel extends PluginPanel
 	/** Shows the lists of a newly loaded profile. */
 	void reload()
 	{
-		if (listsView != null)
-		{
-			listsView.resetLeftClicks();
-		}
 		showLists();
 	}
 
@@ -142,13 +138,11 @@ class DropListsPanel extends PluginPanel
 		selectedListId = null;
 		if (listsView == null)
 		{
-			listsView = new ListsView(this, dropListManager,
-				new LeftClicksView(dropListManager, leftClickTracker, itemManager));
+			listsView = new ListsView(this, dropListManager);
 		}
 		else
 		{
 			listsView.attachStatus();
-			listsView.selectListsTab();
 			listsView.refresh();
 		}
 		show(listsView);
@@ -175,7 +169,6 @@ class DropListsPanel extends PluginPanel
 		if (editor == null)
 		{
 			listsView.refresh();
-			listsView.refreshLeftClicks();
 		}
 		else
 		{
@@ -185,13 +178,9 @@ class DropListsPanel extends PluginPanel
 	}
 
 	/** Must be called when the left-click of items may have changed other than through the lists. */
-	void refreshLeftClicks()
+	void refreshOverrides()
 	{
-		if (editor == null)
-		{
-			listsView.refreshLeftClicks();
-		}
-		else
+		if (editor != null)
 		{
 			editor.refreshOverrides();
 		}
@@ -292,7 +281,6 @@ class DropListsPanel extends PluginPanel
 		if (editor == null)
 		{
 			listsView.refresh();
-			listsView.refreshLeftClicks();
 		}
 		else if (listId.equals(selectedListId))
 		{
