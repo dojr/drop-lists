@@ -84,7 +84,7 @@ class MenuEntrySwapService
 
 	// Runs after default-priority swappers (including RuneLite's Menu Entry Swapper)
 	// so active drop lists take priority for left-click Drop without changing other plugins.
-	@Subscribe(priority = -1000)
+	@Subscribe(priority = -10)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
 		final int[] active = this.activeItemIdsArray;
