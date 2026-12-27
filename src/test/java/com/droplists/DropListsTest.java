@@ -35,6 +35,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
@@ -44,7 +45,6 @@ import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
-import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.PostMenuSort;
 import net.runelite.api.gameval.InterfaceID;
@@ -56,13 +56,12 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.config.ConfigProfile;
 import net.runelite.client.config.Keybind;
 import net.runelite.client.eventbus.EventBus;
+import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyListener;
 import net.runelite.client.input.KeyManager;
-import net.runelite.client.plugins.Plugin;
-import net.runelite.client.plugins.PluginManager;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -179,7 +178,6 @@ public class DropListsTest
 	private final Client client = mock(Client.class);
 	private final ItemManager itemManager = mock(ItemManager.class);
 	private final ConfigManager configManager = mock(ConfigManager.class);
-	private final PluginManager pluginManager = mock(PluginManager.class);
 	private final KeyManager keyManager = mock(KeyManager.class);
 	private final DropListsConfig pluginConfig = spy(new FakeConfig());
 
@@ -236,7 +234,6 @@ public class DropListsTest
 			binder.bind(ItemManager.class).toInstance(itemManager);
 			binder.bind(ConfigManager.class).toInstance(configManager);
 			binder.bind(DropListsConfig.class).toInstance(pluginConfig);
-			binder.bind(PluginManager.class).toInstance(pluginManager);
 			binder.bind(KeyManager.class).toInstance(keyManager);
 			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
 			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
@@ -889,68 +886,77 @@ public class DropListsTest
 	}
 
 	@Test
-	public void editorHighlightsOverriddenItemsWithRedOutlineAndTooltip() throws Exception
+	public void dropListsTakesPriorityOverOtherSwappersExceptShiftClick() throws Exception
 	{
-		Plugin swapper = mock(Plugin.class);
-		when(swapper.getName()).thenReturn("Menu Entry Swapper");
-		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
-		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
-		when(configManager.getConfigurationKeys("menuentryswapper.item_"))
-			.thenReturn(List.of("menuentryswapper.item_" + COPPER_ORE, "menuentryswapper.item_" + DRAGON_DAGGER));
-		config.put("item_" + COPPER_ORE, "4");
-		config.put("item_" + DRAGON_DAGGER, "-1");
-		startPlugin();
+		createList("Junk", DRAGON_DAGGER);
 
-		createList("Junk", IRON_ORE, COPPER_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
-		openEditor("Junk");
-		settle();
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(DRAGON_DAGGER);
 
-		JPanel daggerRow = findItemRow("Dragon dagger(p++)");
-		assertNotNull(daggerRow.getBorder());
-		assertTrue(daggerRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+		MenuEntry examine = mock(MenuEntry.class);
+		when(examine.getOption()).thenReturn("Examine");
+		when(examine.getType()).thenReturn(MenuAction.CC_OP_LOW_PRIORITY);
+		when(examine.getWidget()).thenReturn(widget);
 
-		// Swapping to Drop is not an override, and unlisted/normal items have no red outline
-		assertNull(findItemRow("Copper ore").getBorder());
-		assertNull(findItemRow("Iron ore").getBorder());
+		MenuEntry drop = mock(MenuEntry.class);
+		when(drop.getOption()).thenReturn("Drop");
+		when(drop.getType()).thenReturn(MenuAction.CC_OP_LOW_PRIORITY);
+		when(drop.isDeprioritized()).thenReturn(true);
+		when(drop.getWidget()).thenReturn(widget);
 
-		// Search results also show the red outline and tooltip while adding items
-		search("dragon dagger");
-		JPanel searchRow = findItemRow("Dragon dagger");
-		assertNotNull(searchRow.getBorder());
-		assertTrue(searchRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+		MenuEntry wield = mock(MenuEntry.class);
+		when(wield.getOption()).thenReturn("Wield");
+		when(wield.getType()).thenReturn(MenuAction.CC_OP);
+		when(wield.getWidget()).thenReturn(widget);
 
-		// Other-plugin overrides update live while the editor is open
-		search("");
-		hover(IRON_ORE, "Use");
-		JPanel ironRow = findItemRow("Iron ore");
-		assertNotNull(ironRow.getBorder());
-		assertTrue(ironRow.getToolTipText().contains("Overridden to Use by another plugin"));
+		MenuEntry use = mock(MenuEntry.class);
+		when(use.getOption()).thenReturn("Use");
+		when(use.getType()).thenReturn(MenuAction.WIDGET_TARGET);
+		when(use.getWidget()).thenReturn(widget);
 
-		hover(IRON_ORE, "Drop");
-		assertNull(findItemRow("Iron ore").getBorder());
-	}
+		MenuEntry[] entries = {examine, drop, wield, use};
+		Menu menu = mock(Menu.class);
+		when(menu.getMenuEntries()).thenReturn(entries);
+		when(client.getMenu()).thenReturn(menu);
 
-	@Test
-	public void changingWorldTypeUpdatesWhatItemsCanDo() throws Exception
-	{
-		DropListsPlugin plugin = startPlugin();
-		DropList list = createList("Junk", DRAGON_DAGGER);
-		onEdt(() -> manager.setListEnabled(list.getId(), false));
-		openEditor("Junk");
-		settle();
+		// A default-priority swapper (like Menu Entry Swapper) swaps Wield to left-click
+		Object fakeSwapper = new Object()
+		{
+			@Subscribe
+			public void onPostMenuSort(PostMenuSort event)
+			{
+				MenuEntry[] current = client.getMenu().getMenuEntries();
+				for (int i = 0; i < current.length - 1; i++)
+				{
+					if ("Wield".equals(current[i].getOption()))
+					{
+						MenuEntry top = current[current.length - 1];
+						current[current.length - 1] = current[i];
+						current[i] = top;
+						break;
+					}
+				}
+			}
+		};
 
-		// Free worlds take away the options of members items
-		freeWorld = true;
-		hover(DRAGON_DAGGER, "Use");
-		assertNull(findItemRow("Dragon dagger").getBorder());
+		EventBus realBus = new EventBus();
+		realBus.register(fakeSwapper);
+		realBus.register(injector.getInstance(MenuEntrySwapService.class));
+		realBus.post(new PostMenuSort());
 
-		freeWorld = false;
-		logIn(plugin);
-		hover(DRAGON_DAGGER, "Wield");
-		assertNull(findItemRow("Dragon dagger").getBorder());
+		assertEquals("Drop", entries[entries.length - 1].getOption());
+		verify(drop).setType(MenuAction.CC_OP);
+		verify(drop).setDeprioritized(false);
 
-		hover(DRAGON_DAGGER, "Use");
-		assertNotNull(findItemRow("Dragon dagger").getBorder());
+		// Holding Shift lets Shift-click swaps win instead of forcing Drop
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		realBus.post(new PostMenuSort());
+		assertEquals("Wield", entries[entries.length - 1].getOption());
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(false);
+
+		// The lists view displays the priority reminder at the top
+		assertNotNull(find(panel, JLabel.class, l -> l.getText().contains("priority") && l.getText().contains("Disable")));
 	}
 
 	@Test
@@ -961,29 +967,6 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 		assertEquals(List.of("Dragon dagger"), rows());
-	}
-
-	@Test
-	public void overriddenItemsAreNoLongerMarkedOnceTheListIsOff() throws Exception
-	{
-		startPlugin();
-		createList("Junk", IRON_ORE);
-		openEditor("Junk");
-		settle();
-		hover(IRON_ORE, "Use");
-		assertNotNull(findItemRow("Iron ore").getBorder());
-
-		onEdt(() -> panel.setPaused(true));
-		settle();
-		assertNull(findItemRow("Iron ore").getBorder());
-
-		onEdt(() -> panel.setPaused(false));
-		settle();
-		assertNotNull(findItemRow("Iron ore").getBorder());
-
-		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
-		settle();
-		assertNull(findItemRow("Iron ore").getBorder());
 	}
 
 	@Test
@@ -1036,6 +1019,200 @@ public class DropListsTest
 		assertEquals(List.of(IRON_ORE, PAYDIRT), manager.getLists().get(0).getItemIds());
 		assertEquals(List.of("Iron ore", "Pay-dirt"), rows());
 		assertFalse(statusContains("clipboard"));
+	}
+
+	@Test
+	public void importSupportsCommaSeparatedItemNames() throws Exception
+	{
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("tin ore, \n iron ORE , Pay-dirt, Copper oer"));
+		settle();
+		assertEquals(1, manager.getLists().size());
+		DropList imported = manager.getLists().get(0);
+		assertEquals("Imported list", imported.getName());
+		assertFalse(imported.isEnabled());
+		assertEquals(List.of(IRON_ORE, PAYDIRT, TIN_ORE), imported.getItemIds());
+		assertEquals(List.of("Iron ore", "Pay-dirt", "Tin ore"), rows());
+		assertEquals("Imported list", nameField().getSelectedText());
+		assertTrue(statusContains("Copper oer"));
+
+		back();
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("prayer potion(*)"));
+		settle();
+		assertEquals(2, manager.getLists().size());
+		assertEquals(List.of(PRAYER_POTION_1, PRAYER_POTION_2, PRAYER_POTION_3, PRAYER_POTION_4),
+			manager.getLists().get(1).getItemIds());
+		assertFalse(statusContains(""));
+
+		// Huge wildcards are rejected without creating a list
+		back();
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("*"));
+		assertEquals(2, manager.getLists().size());
+		assertTrue(statusContains("can be added at once"));
+	}
+
+	@Test
+	public void importFiltersOutItemsAboveValueThreshold() throws Exception
+	{
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		when(itemManager.getItemPrice(IRON_ORE)).thenReturn(500L);
+
+		// Comma-separated import with only valuable items does not create an empty list
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("Dragon dagger"));
+		settle();
+		assertTrue(manager.getLists().isEmpty());
+		assertTrue(statusContains("100,000 gp value threshold: Dragon dagger"));
+
+		// Comma-separated import with a mix creates the list with allowed items and reports blocked ones
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList("Iron ore, Dragon dagger, Copper oer"));
+		settle();
+		assertEquals(1, manager.getLists().size());
+		assertEquals(List.of(IRON_ORE), manager.getLists().get(0).getItemIds());
+		assertEquals(List.of("Iron ore"), rows());
+		assertTrue(statusContains("Dragon dagger"));
+		assertTrue(statusContains("Copper oer"));
+
+		// JSON import also filters out items at or above the value threshold
+		back();
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList(
+			"{\"name\":\"Shared\",\"itemIds\":[440,1215,12011]}"));
+		settle();
+		assertEquals(2, manager.getLists().size());
+		assertEquals("Shared", manager.getLists().get(1).getName());
+		assertEquals(List.of(IRON_ORE, PAYDIRT), manager.getLists().get(1).getItemIds());
+		assertTrue(statusContains("100,000 gp value threshold: Dragon dagger"));
+	}
+
+	@Test
+	public void valuableSearchResultsShowRedOutlineTooltipAndCannotBeAdded() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		when(itemManager.getItemPrice(DRAGON_DAGGER_PP)).thenReturn(99_999L);
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+
+		search("dragon dagger");
+		settle();
+
+		JPanel blockedRow = findItemRow("Dragon dagger");
+		assertNotNull(blockedRow.getBorder());
+		assertNotNull(find(blockedRow, JLabel.class, l -> "1.25M gp".equals(l.getText())));
+		assertTrue(blockedRow.getToolTipText().contains("1,250,000 gp"));
+		assertTrue(blockedRow.getToolTipText().contains("Cannot be added"));
+		assertTrue(blockedRow.getToolTipText().contains("100,000 gp"));
+
+		JButton blockedButton = find(blockedRow, JButton.class, b -> "+".equals(b.getText()));
+		assertFalse(blockedButton.isEnabled());
+		assertEquals(blockedRow.getToolTipText(), blockedButton.getToolTipText());
+
+		// Clicking the button or row does not add it
+		onEdt(() ->
+		{
+			blockedButton.doClick(0);
+			mouse(blockedRow, MouseEvent.MOUSE_PRESSED, 0);
+			mouse(blockedRow, MouseEvent.MOUSE_RELEASED, 0);
+		});
+		settle();
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+
+		// Item just below threshold has no red outline and can be added normally
+		JPanel allowedRow = findItemRow("Dragon dagger(p++)");
+		assertNull(allowedRow.getBorder());
+		assertTrue(find(allowedRow, JButton.class, b -> "+".equals(b.getText())).isEnabled());
+
+		// Pressing Enter for a single valuable item or bulk list blocks only the valuable item
+		add("Dragon dagger");
+		assertEquals(List.of(IRON_ORE), list.getItemIds());
+		assertEquals("Dragon dagger", searchField().getText());
+		assertTrue(statusContains("100,000 gp value threshold: Dragon dagger"));
+
+		add("Tin ore, Dragon dagger");
+		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
+		assertEquals("Dragon dagger", searchField().getText());
+		assertTrue(statusContains("Dragon dagger"));
+
+		// Turning off the value threshold updates open search results and allows adding
+		when(pluginConfig.valueWarning()).thenReturn(0);
+		ConfigChanged event = new ConfigChanged();
+		event.setGroup(DropListsConfig.CONFIG_GROUP);
+		event.setKey(DropListsConfig.VALUE_WARNING_KEY);
+		plugin.onConfigChanged(event);
+		settle();
+
+		JPanel unblockedRow = findItemRow("Dragon dagger");
+		assertNull(unblockedRow.getBorder());
+		assertTrue(find(unblockedRow, JButton.class, b -> "+".equals(b.getText())).isEnabled());
+		clickRow("Dragon dagger", "+");
+		assertEquals(List.of(IRON_ORE, TIN_ORE, DRAGON_DAGGER), list.getItemIds());
+
+		// Re-enabling threshold still allows removing an already-listed valuable item
+		when(pluginConfig.valueWarning()).thenReturn(100_000);
+		plugin.onConfigChanged(event);
+		settle();
+		JPanel listedRow = findItemRow("Dragon dagger");
+		assertNotNull(listedRow.getBorder());
+		assertTrue(find(listedRow, JButton.class, b -> "×".equals(b.getText())).isEnabled());
+		clickRow("Dragon dagger", "×");
+		assertEquals(List.of(IRON_ORE, TIN_ORE), list.getItemIds());
+	}
+
+	@Test
+	public void highAlchemyValueAboveThresholdPreventsAdding() throws Exception
+	{
+		when(itemManager.getItemComposition(PAYDIRT)).thenAnswer(i ->
+		{
+			ItemComposition composition = mock(ItemComposition.class);
+			when(composition.getId()).thenReturn(PAYDIRT);
+			when(composition.getName()).thenReturn("Pay-dirt");
+			when(composition.getMembersName()).thenReturn("Pay-dirt");
+			when(composition.getHaPrice()).thenReturn(100_000);
+			when(composition.getInventoryActions()).thenReturn(new String[]{null, null, null, null, "Drop"});
+			return composition;
+		});
+
+		DropList list = createList("Mining");
+		openEditor("Mining");
+		settle();
+		search("pay-dirt");
+		settle();
+
+		JPanel row = findItemRow("Pay-dirt");
+		assertNotNull(row.getBorder());
+		assertFalse(find(row, JButton.class, b -> "+".equals(b.getText())).isEnabled());
+		assertTrue(row.getToolTipText().contains("Cannot be added"));
+
+		add("Pay-dirt");
+		assertTrue(list.getItemIds().isEmpty());
+		assertTrue(statusContains("Pay-dirt"));
+	}
+
+	@Test
+	public void inventoryMenuPreventsAddingItemsAboveValueThreshold() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		when(itemManager.getItemPrice(DRAGON_DAGGER)).thenReturn(1_250_000L);
+		DropList first = createList("First", IRON_ORE);
+		DropList second = createList("Second", DRAGON_DAGGER);
+		openEditor("First");
+		settle();
+
+		// Open-list menu blocks adding valuable item and informs user in chat and panel
+		openInventoryMenu(plugin, DRAGON_DAGGER).click("Add to drop list");
+		settle();
+		assertEquals(List.of(IRON_ORE), first.getItemIds());
+		assertTrue(statusContains("Dragon dagger cannot be added"));
+		verify(client).addChatMessage(eq(ChatMessageType.GAMEMESSAGE), anyString(),
+			eq("Drop Lists: Dragon dagger cannot be added: worth 1,250,000 gp (at or above the 100,000 gp value threshold)."),
+			any());
+
+		// Shift submenu also blocks adding valuable item, but allows removing it from a list it's already on
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		openInventoryMenu(plugin, DRAGON_DAGGER).click("> Add to First");
+		openInventoryMenu(plugin, DRAGON_DAGGER).click("> Remove from Second");
+		settle();
+		assertEquals(List.of(IRON_ORE), first.getItemIds());
+		assertEquals(List.of(), second.getItemIds());
 	}
 
 	@Test
@@ -1238,30 +1415,6 @@ public class DropListsTest
 	private static void onEdt(Runnable r) throws Exception
 	{
 		SwingUtilities.invokeAndWait(r);
-	}
-
-	/** Moves the mouse over an inventory item after other plugins gave it this left-click option. */
-	private void hover(int itemId, String option) throws Exception
-	{
-		Widget widget = mock(Widget.class);
-		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
-		when(widget.getItemId()).thenReturn(itemId);
-		MenuEntry entry = mock(MenuEntry.class);
-		when(entry.getOption()).thenReturn(option);
-		when(entry.getWidget()).thenReturn(widget);
-		Menu menu = mock(Menu.class);
-		when(menu.getMenuEntries()).thenReturn(new MenuEntry[]{mock(MenuEntry.class), entry});
-		when(client.getMenu()).thenReturn(menu);
-		injector.getInstance(LeftClickTracker.class).onPostMenuSort(new PostMenuSort());
-		settle();
-	}
-
-	private void logIn(DropListsPlugin plugin) throws Exception
-	{
-		GameStateChanged event = new GameStateChanged();
-		event.setGameState(GameState.LOGGED_IN);
-		plugin.onGameStateChanged(event);
-		settle();
 	}
 
 	private DropListsPlugin startPlugin() throws Exception

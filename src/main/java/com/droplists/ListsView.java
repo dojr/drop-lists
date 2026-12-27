@@ -14,6 +14,9 @@ import java.awt.event.MouseMotionAdapter;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
@@ -63,6 +66,7 @@ class ListsView extends JPanel
 
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
+	private final ItemLookup itemLookup;
 	private final JPanel actionsPanel = new JPanel(new BorderLayout(0, 4));
 	private final DragAndDropReorderPane rows = new DragAndDropReorderPane();
 	private final MouseAdapter dragForwarder = new MouseDragEventForwarder(rows);
@@ -70,22 +74,31 @@ class ListsView extends JPanel
 	private final JCheckBox allBox;
 	private final JLabel emptyLabel = DropListsPanel.createSmallLabel("No lists yet. Create one to get started.");
 
-	ListsView(DropListsPanel panel, DropListManager dropListManager)
+	ListsView(DropListsPanel panel, DropListManager dropListManager, ItemLookup itemLookup)
 	{
 		super(new BorderLayout(0, 8));
 		this.panel = panel;
 		this.dropListManager = dropListManager;
+		this.itemLookup = itemLookup;
 		setOpaque(false);
 
 		allBox = DropListsPanel.createCheckBox(true, "<html>Turn all lists off, and back on again as they were.<br>"
 			+ "You can set a hotkey for this in the plugin's settings.</html>", on -> panel.setPaused(!on));
+
+		JLabel priorityNote = DropListsPanel.createSmallLabel("<html>Active lists have priority over other<br>"
+			+ "plugins for left-click drop. Disable<br>when done with an activity.</html>");
+
+		JPanel header = new JPanel(new BorderLayout(0, 4));
+		header.setOpaque(false);
+		header.add(buildTitle(), BorderLayout.NORTH);
+		header.add(priorityNote, BorderLayout.SOUTH);
 
 		JPanel lists = new JPanel(new BorderLayout(0, 8));
 		lists.setOpaque(false);
 		lists.add(buildActions(), BorderLayout.NORTH);
 		lists.add(buildLists(), BorderLayout.CENTER);
 
-		add(buildTitle(), BorderLayout.NORTH);
+		add(header, BorderLayout.NORTH);
 		add(lists, BorderLayout.CENTER);
 	}
 
@@ -121,7 +134,7 @@ class ListsView extends JPanel
 		newListButton.addActionListener(e -> panel.createList());
 
 		JButton importButton = new JButton("Import list");
-		importButton.setToolTipText("Create a list from copied clipboard data");
+		importButton.setToolTipText("Create a list from copied list data or comma-separated item names");
 		importButton.addActionListener(e -> importListFromClipboard());
 
 		JPanel buttons = new JPanel(new GridLayout(1, 2, 4, 0));
@@ -310,13 +323,109 @@ class ListsView extends JPanel
 
 	void importList(String data)
 	{
-		DropList created = data == null ? null : dropListManager.importList(data.trim());
-		if (created == null)
+		String trimmed = data == null ? "" : data.trim();
+		if (trimmed.isEmpty())
 		{
-			panel.showError("The clipboard does not contain a drop list. Use \"Copy list\" on a list to share it.");
+			showClipboardImportError();
 			return;
 		}
 
-		panel.openEditor(created.getId());
+		if (trimmed.startsWith("{"))
+		{
+			DropList parsed = dropListManager.parseJsonImport(trimmed);
+			if (parsed == null)
+			{
+				showClipboardImportError();
+				return;
+			}
+			importParsedList(parsed);
+			return;
+		}
+
+		importCommaSeparatedList(trimmed);
+	}
+
+	private void importParsedList(DropList parsed)
+	{
+		if (parsed.getItemIds().isEmpty() || !itemLookup.hasValueThreshold())
+		{
+			DropList created = dropListManager.addImportedList(parsed.getName(), parsed.getItemIds());
+			panel.openEditor(created.getId());
+			return;
+		}
+
+		itemLookup.filterByValue(parsed.getItemIds(), result ->
+		{
+			DropList created = dropListManager.addImportedList(parsed.getName(), result.getAllowedIds());
+			panel.openEditor(created.getId());
+			if (!result.getBlockedNames().isEmpty())
+			{
+				panel.showError(itemLookup.describeNotAdded(result.getBlockedNames(), Set.of()));
+			}
+		});
+	}
+
+	private void importCommaSeparatedList(String text)
+	{
+		List<String> typed = ItemLookup.splitNames(text);
+		if (typed.isEmpty())
+		{
+			showClipboardImportError();
+			return;
+		}
+
+		Map<String, Integer> matched = itemLookup.searchPatterns(typed);
+		if (matched.isEmpty())
+		{
+			showClipboardImportError();
+			return;
+		}
+
+		boolean hasWildcard = false;
+		for (String token : typed)
+		{
+			if (token.indexOf('*') >= 0)
+			{
+				hasWildcard = true;
+				break;
+			}
+		}
+		if (hasWildcard && matched.size() > EditorView.MAX_ITEMS_ADDED_AT_ONCE)
+		{
+			panel.showError("That matches " + matched.size() + " items. Up to "
+				+ EditorView.MAX_ITEMS_ADDED_AT_ONCE + " can be added at once.");
+			return;
+		}
+
+		Set<String> names = ItemLookup.collectLookupNames(typed, matched);
+		itemLookup.findItems(names, result ->
+		{
+			List<Integer> allowedIds = result.getAllowedItemIds();
+			if (allowedIds.isEmpty())
+			{
+				if (!result.getBlockedByValue().isEmpty())
+				{
+					panel.showError(itemLookup.describeNotAdded(result.getBlockedByValue(), result.getUnknown()));
+				}
+				else
+				{
+					showClipboardImportError();
+				}
+				return;
+			}
+
+			DropList created = dropListManager.addImportedList("Imported list", allowedIds);
+			panel.openEditor(created.getId(), true);
+			if (!result.getBlockedByValue().isEmpty() || !result.getUnknown().isEmpty())
+			{
+				panel.showError(itemLookup.describeNotAdded(result.getBlockedByValue(), result.getUnknown()));
+			}
+		});
+	}
+
+	private void showClipboardImportError()
+	{
+		panel.showError("The clipboard does not contain a drop list or known item names."
+			+ " Use \"Copy list\" on a list, or copy comma-separated item names.");
 	}
 }

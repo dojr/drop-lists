@@ -108,7 +108,7 @@ class DropListManager
 		return gson.toJson(list);
 	}
 
-	DropList importList(String data)
+	DropList parseJsonImport(String data)
 	{
 		DropList parsed;
 		try
@@ -125,7 +125,12 @@ class DropListManager
 			return null;
 		}
 
-		DropList list = new DropList(UUID.randomUUID().toString(), parsed.getName(), cleanItems(parsed.getItemIds()), false);
+		return new DropList(null, parsed.getName(), cleanItems(parsed.getItemIds()), false);
+	}
+
+	DropList addImportedList(String name, List<Integer> itemIds)
+	{
+		DropList list = new DropList(UUID.randomUUID().toString(), name, cleanItems(itemIds), false);
 		lists.add(list);
 		save();
 		return list;

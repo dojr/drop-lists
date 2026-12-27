@@ -49,7 +49,6 @@ class DropListsPanel extends PluginPanel
 
 	private final DropListManager dropListManager;
 	private final ItemLookup itemLookup;
-	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
 
 	private final JPanel contentPanel = new JPanel(new BorderLayout());
@@ -63,13 +62,11 @@ class DropListsPanel extends PluginPanel
 	private volatile String selectedListId;
 
 	@Inject
-	DropListsPanel(DropListManager dropListManager, ItemLookup itemLookup, LeftClickTracker leftClickTracker,
-		ItemManager itemManager)
+	DropListsPanel(DropListManager dropListManager, ItemLookup itemLookup, ItemManager itemManager)
 	{
 		super(false);
 		this.dropListManager = dropListManager;
 		this.itemLookup = itemLookup;
-		this.leftClickTracker = leftClickTracker;
 		this.itemManager = itemManager;
 
 		setLayout(new BorderLayout());
@@ -111,18 +108,29 @@ class DropListsPanel extends PluginPanel
 
 	void createList()
 	{
-		openEditor(dropListManager.createList("New list").getId());
-		editor.focusName();
+		openEditor(dropListManager.createList("New list").getId(), true);
 	}
 
 	void openEditor(String listId)
 	{
+		openEditor(listId, false);
+	}
+
+	void openEditor(String listId, boolean focusName)
+	{
 		DropList list = dropListManager.findList(listId).orElseThrow();
 		clearStatus();
 		selectedListId = listId;
-		editor = new EditorView(this, dropListManager, itemLookup, leftClickTracker, itemManager, list);
+		editor = new EditorView(this, dropListManager, itemLookup, itemManager, list);
 		show(editor);
-		editor.focusSearch();
+		if (focusName)
+		{
+			editor.focusName();
+		}
+		else
+		{
+			editor.focusSearch();
+		}
 	}
 
 	void closeEditor()
@@ -138,7 +146,7 @@ class DropListsPanel extends PluginPanel
 		selectedListId = null;
 		if (listsView == null)
 		{
-			listsView = new ListsView(this, dropListManager);
+			listsView = new ListsView(this, dropListManager, itemLookup);
 		}
 		else
 		{
@@ -173,16 +181,6 @@ class DropListsPanel extends PluginPanel
 		else
 		{
 			editor.refreshToggle();
-			editor.refreshOverrides();
-		}
-	}
-
-	/** Must be called when the left-click of items may have changed other than through the lists. */
-	void refreshOverrides()
-	{
-		if (editor != null)
-		{
-			editor.refreshOverrides();
 		}
 	}
 

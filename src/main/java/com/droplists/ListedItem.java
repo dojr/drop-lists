@@ -8,5 +8,4 @@ class ListedItem
 	int id;
 	String name;
 	long value;
-	boolean droppable;
 }

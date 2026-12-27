@@ -3,10 +3,12 @@ package com.droplists;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,6 +22,7 @@ import java.util.stream.Collectors;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import javax.swing.SwingUtilities;
+import lombok.Value;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
@@ -28,6 +31,7 @@ import net.runelite.api.ItemContainer;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.util.QuantityFormatter;
 import net.runelite.http.api.item.ItemPrice;
 
 /**
@@ -37,6 +41,33 @@ import net.runelite.http.api.item.ItemPrice;
 @Singleton
 class ItemLookup
 {
+	private static final int MAX_REPORTED_NAMES = 5;
+
+	@Value
+	static class FindResult
+	{
+		Map<String, List<Integer>> allowed;
+		Set<String> blockedByValue;
+		Set<String> unknown;
+
+		List<Integer> getAllowedItemIds()
+		{
+			Set<Integer> ids = new LinkedHashSet<>();
+			for (List<Integer> group : allowed.values())
+			{
+				ids.addAll(group);
+			}
+			return new ArrayList<>(ids);
+		}
+	}
+
+	@Value
+	static class FilterResult
+	{
+		List<Integer> allowedIds;
+		Set<String> blockedNames;
+	}
+
 	private static final class SearchResult
 	{
 		final String name;
@@ -297,19 +328,72 @@ class ItemLookup
 			.asMatchPredicate();
 	}
 
+	/** Splits a comma-separated list of item names or patterns into trimmed non-empty entries. */
+	static List<String> splitNames(String text)
+	{
+		if (text == null || text.isEmpty())
+		{
+			return List.of();
+		}
+		List<String> names = new ArrayList<>();
+		for (String token : text.split(","))
+		{
+			String name = token.trim();
+			if (!name.isEmpty())
+			{
+				names.add(name);
+			}
+		}
+		return names;
+	}
+
 	/**
-	 * Finds the items with exactly these names, ignoring case. Names without a match are left out.
+	 * Combines matched pattern names with any unmatched tokens so they can still be checked
+	 * against the player's inventory and reported if unknown.
 	 */
-	void findItems(Collection<String> names, Consumer<Map<String, List<Integer>>> callback)
+	static Set<String> collectLookupNames(List<String> typed, Map<String, Integer> matched)
+	{
+		Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		names.addAll(matched.keySet());
+		List<String> lowerResults = new ArrayList<>(matched.size());
+		for (String key : matched.keySet())
+		{
+			lowerResults.add(key.toLowerCase(Locale.ROOT));
+		}
+		for (String token : typed)
+		{
+			Predicate<String> matcher = toMatcher(token);
+			boolean anyMatch = false;
+			for (String lower : lowerResults)
+			{
+				if (matcher.test(lower))
+				{
+					anyMatch = true;
+					break;
+				}
+			}
+			if (!anyMatch)
+			{
+				names.add(token);
+			}
+		}
+		return names;
+	}
+
+	/**
+	 * Finds the items with exactly these names, ignoring case. Matched items at or above the
+	 * value threshold are separated into {@link FindResult#getBlockedByValue()}.
+	 */
+	void findItems(Collection<String> names, Consumer<FindResult> callback)
 	{
 		// Search the big lists here to keep the work on the client thread small
 		final Map<String, List<Integer>> found = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 		for (String name : names)
 		{
-			List<Integer> itemIds = itemNames.find(name);
-			if (!itemIds.isEmpty())
+			ItemNames.NameEntry entry = itemNames.findEntry(name.toLowerCase(Locale.ROOT));
+			if (entry != null)
 			{
-				found.put(name, itemIds);
+				found.put(entry.name, entry.ids);
 			}
 		}
 
@@ -328,6 +412,12 @@ class ItemLookup
 
 		clientThread.invoke(() ->
 		{
+			// Item definitions are not available while the client is still starting
+			if (client.getGameState().ordinal() < GameState.LOGIN_SCREEN.ordinal())
+			{
+				return false;
+			}
+
 			// The bundled list has every item with the name, some of which players never get. Use it
 			// only for items that are neither tradeable nor held.
 			final Map<String, Set<Integer>> better = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -361,7 +451,110 @@ class ItemLookup
 			}
 			better.forEach((name, itemIds) -> found.put(name, List.copyOf(itemIds)));
 
-			SwingUtilities.invokeLater(() -> callback.accept(found));
+			Map<String, List<Integer>> allowed = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+			Set<String> blockedByValue = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+			boolean checkValue = hasValueThreshold();
+			for (Map.Entry<String, List<Integer>> entry : found.entrySet())
+			{
+				boolean blocked = false;
+				if (checkValue)
+				{
+					for (int itemId : entry.getValue())
+					{
+						if (isValuable(getItemValue(itemId)))
+						{
+							blocked = true;
+							break;
+						}
+					}
+				}
+				if (blocked)
+				{
+					blockedByValue.add(entry.getKey());
+				}
+				else
+				{
+					allowed.put(entry.getKey(), entry.getValue());
+				}
+			}
+
+			Set<String> unknown = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+			unknown.addAll(names);
+			unknown.removeAll(found.keySet());
+
+			FindResult result = new FindResult(allowed, blockedByValue, unknown);
+			SwingUtilities.invokeLater(() -> callback.accept(result));
+			return true;
+		});
+	}
+
+	/**
+	 * Loads the values of the given item ids on the client thread.
+	 */
+	void getValues(Collection<Integer> itemIds, Consumer<Map<Integer, Long>> callback)
+	{
+		if (itemIds.isEmpty())
+		{
+			callback.accept(Collections.emptyMap());
+			return;
+		}
+
+		final List<Integer> ids = List.copyOf(itemIds);
+		clientThread.invoke(() ->
+		{
+			if (client.getGameState().ordinal() < GameState.LOGIN_SCREEN.ordinal())
+			{
+				return false;
+			}
+
+			Map<Integer, Long> values = new HashMap<>(ids.size() * 4 / 3 + 1);
+			for (int itemId : ids)
+			{
+				values.put(itemId, getItemValue(itemId));
+			}
+			SwingUtilities.invokeLater(() -> callback.accept(values));
+			return true;
+		});
+	}
+
+	/**
+	 * Filters item ids against the value threshold, returning allowed ids and the names of blocked items.
+	 */
+	void filterByValue(Collection<Integer> itemIds, Consumer<FilterResult> callback)
+	{
+		if (itemIds.isEmpty() || !hasValueThreshold())
+		{
+			callback.accept(new FilterResult(new ArrayList<>(itemIds), Collections.emptySet()));
+			return;
+		}
+
+		final List<Integer> ids = List.copyOf(itemIds);
+		clientThread.invoke(() ->
+		{
+			if (client.getGameState().ordinal() < GameState.LOGIN_SCREEN.ordinal())
+			{
+				return false;
+			}
+
+			List<Integer> allowed = new ArrayList<>(ids.size());
+			Set<String> blocked = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+			for (int itemId : ids)
+			{
+				ItemComposition composition = itemManager.getItemComposition(itemId);
+				if (isValuable(getItemValue(composition)))
+				{
+					String name = composition.getMembersName();
+					blocked.add(name == null || name.equals("null") ? "Unknown item " + itemId : name);
+				}
+				else
+				{
+					allowed.add(itemId);
+				}
+			}
+
+			FilterResult result = new FilterResult(allowed, blocked);
+			SwingUtilities.invokeLater(() -> callback.accept(result));
+			return true;
 		});
 	}
 
@@ -384,7 +577,7 @@ class ItemLookup
 				ItemComposition composition = itemManager.getItemComposition(itemId);
 				String name = composition.getMembersName();
 				items.add(new ListedItem(itemId, name == null || name.equals("null") ? "Unknown item " + itemId : name,
-					getItemValue(composition), DropListsOverlay.hasDropAction(composition.getInventoryActions())));
+					getItemValue(composition)));
 			}
 
 			SwingUtilities.invokeLater(() -> callback.accept(items));
@@ -393,15 +586,59 @@ class ItemLookup
 	}
 
 	/** Must be called on the client thread. */
+	long getItemValue(int itemId)
+	{
+		return getItemValue(itemManager.getItemComposition(itemId));
+	}
+
+	/** Must be called on the client thread. */
 	long getItemValue(ItemComposition composition)
 	{
 		return Math.max(itemManager.getItemPrice(composition.getId()), composition.getHaPrice());
 	}
 
-	/** Whether to warn about an item or stack of this value. */
+	boolean hasValueThreshold()
+	{
+		return config.valueWarning() > 0;
+	}
+
+	int getValueThreshold()
+	{
+		return config.valueWarning();
+	}
+
+	/** Whether to warn about or block an item or stack of this value. */
 	boolean isValuable(long value)
 	{
 		int warning = config.valueWarning();
 		return warning > 0 && value >= warning;
+	}
+
+	String describeNotAdded(Set<String> blockedByValue, Set<String> unknown)
+	{
+		if (blockedByValue.isEmpty())
+		{
+			return "Not added, no item is called: " + summarizeNames(unknown)
+				+ ". Check the spelling, or right-click the item in your inventory.";
+		}
+
+		String valueReason = "Not added, at or above the "
+			+ QuantityFormatter.formatNumber(config.valueWarning())
+			+ " gp value threshold: " + summarizeNames(blockedByValue) + ".";
+		if (unknown.isEmpty())
+		{
+			return valueReason;
+		}
+		return valueReason + " No item is called: " + summarizeNames(unknown) + ".";
+	}
+
+	private static String summarizeNames(Set<String> names)
+	{
+		String joined = names.stream().limit(MAX_REPORTED_NAMES).collect(Collectors.joining(", "));
+		if (names.size() > MAX_REPORTED_NAMES)
+		{
+			joined += " and " + (names.size() - MAX_REPORTED_NAMES) + " more";
+		}
+		return joined;
 	}
 }

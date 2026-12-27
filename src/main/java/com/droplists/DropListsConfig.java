@@ -45,7 +45,7 @@ public interface DropListsConfig extends Config
 	@ConfigItem(
 		keyName = VALUE_WARNING_KEY,
 		name = "Value warning",
-		description = "Mark items on your lists that are worth at least this much, by the higher of their"
+		description = "Prevent adding items worth at least this much and mark them if already listed, by the higher of their"
 			+ " Grand Exchange price and high alchemy value. Set to 0 to turn off.",
 		position = 3
 	)
