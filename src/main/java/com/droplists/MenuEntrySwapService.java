@@ -84,8 +84,7 @@ class MenuEntrySwapService
 
 	// Runs after default-priority swappers (including RuneLite's Menu Entry Swapper)
 	// so active drop lists take priority for left-click Drop without changing other plugins.
-	// Runs ahead of LeftClickTracker (-1000) so external overrides running even later are still detected.
-	@Subscribe(priority = -500)
+	@Subscribe(priority = -1000)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
 		final int[] active = this.activeItemIdsArray;

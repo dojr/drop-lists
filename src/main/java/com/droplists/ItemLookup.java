@@ -577,7 +577,7 @@ class ItemLookup
 				ItemComposition composition = itemManager.getItemComposition(itemId);
 				String name = composition.getMembersName();
 				items.add(new ListedItem(itemId, name == null || name.equals("null") ? "Unknown item " + itemId : name,
-					getItemValue(composition), DropListsOverlay.hasDropAction(composition.getInventoryActions())));
+					getItemValue(composition)));
 			}
 
 			SwingUtilities.invokeLater(() -> callback.accept(items));

@@ -25,7 +25,7 @@ RuneLite plugin for managing toggleable item lists that swap inventory left-clic
 
 4. Toggle a list on to make left-click Drop for its items and toggle it off to turn off left-click drop.
 
-Items outlined in red are valuable, or have their left-click overridden by another plugin. Hover one to see why.
+Items outlined in red are at or above the value threshold and cannot be added. Hover one to see why.
 
 <img width="225" alt="A list being edited, with an overridden item and a valuable item outlined in red" src="docs/images/editor.png" />
 

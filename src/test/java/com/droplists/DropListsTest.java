@@ -45,7 +45,6 @@ import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
-import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.PostMenuSort;
 import net.runelite.api.gameval.InterfaceID;
@@ -63,8 +62,6 @@ import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyListener;
 import net.runelite.client.input.KeyManager;
-import net.runelite.client.plugins.Plugin;
-import net.runelite.client.plugins.PluginManager;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -181,7 +178,6 @@ public class DropListsTest
 	private final Client client = mock(Client.class);
 	private final ItemManager itemManager = mock(ItemManager.class);
 	private final ConfigManager configManager = mock(ConfigManager.class);
-	private final PluginManager pluginManager = mock(PluginManager.class);
 	private final KeyManager keyManager = mock(KeyManager.class);
 	private final DropListsConfig pluginConfig = spy(new FakeConfig());
 
@@ -238,7 +234,6 @@ public class DropListsTest
 			binder.bind(ItemManager.class).toInstance(itemManager);
 			binder.bind(ConfigManager.class).toInstance(configManager);
 			binder.bind(DropListsConfig.class).toInstance(pluginConfig);
-			binder.bind(PluginManager.class).toInstance(pluginManager);
 			binder.bind(KeyManager.class).toInstance(keyManager);
 			binder.bind(OverlayManager.class).toInstance(mock(OverlayManager.class));
 			binder.bind(ClientToolbar.class).toInstance(mock(ClientToolbar.class));
@@ -965,70 +960,6 @@ public class DropListsTest
 	}
 
 	@Test
-	public void editorHighlightsOverriddenItemsWithRedOutlineAndTooltip() throws Exception
-	{
-		Plugin swapper = mock(Plugin.class);
-		when(swapper.getName()).thenReturn("Menu Entry Swapper");
-		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
-		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
-		config.put("item_" + DRAGON_DAGGER, "-1");
-		startPlugin();
-
-		createList("Junk", IRON_ORE, COPPER_ORE, DRAGON_DAGGER_PP, UNDROPPABLE);
-		openEditor("Junk");
-		settle();
-
-		// Drop Lists takes priority over Menu Entry Swapper, so MES swaps do not mark items as overridden
-		assertNull(findItemRow("Dragon dagger(p++)").getBorder());
-		assertNull(findItemRow("Copper ore").getBorder());
-		assertNull(findItemRow("Iron ore").getBorder());
-
-		// Hovering an MES-swapped item that still drops as expected does not trigger a false warning
-		hover(DRAGON_DAGGER_PP, "Drop");
-		assertNull(findItemRow("Dragon dagger(p++)").getBorder());
-
-		// Other-plugin overrides running after Drop Lists still show the red outline and tooltip
-		hover(IRON_ORE, "Use");
-		JPanel ironRow = findItemRow("Iron ore");
-		assertNotNull(ironRow.getBorder());
-		assertTrue(ironRow.getToolTipText().contains("Overridden to Use by another plugin"));
-
-		// Search results also show the red outline and tooltip for seen overrides
-		hover(DRAGON_DAGGER, "Sharpen");
-		search("dragon dagger");
-		JPanel searchRow = findItemRow("Dragon dagger");
-		assertNotNull(searchRow.getBorder());
-		assertTrue(searchRow.getToolTipText().contains("Overridden to Sharpen by another plugin"));
-
-		search("");
-		hover(IRON_ORE, "Drop");
-		assertNull(findItemRow("Iron ore").getBorder());
-	}
-
-	@Test
-	public void changingWorldTypeUpdatesWhatItemsCanDo() throws Exception
-	{
-		DropListsPlugin plugin = startPlugin();
-		DropList list = createList("Junk", DRAGON_DAGGER);
-		onEdt(() -> manager.setListEnabled(list.getId(), false));
-		openEditor("Junk");
-		settle();
-
-		// Free worlds take away the options of members items
-		freeWorld = true;
-		hover(DRAGON_DAGGER, "Use");
-		assertNull(findItemRow("Dragon dagger").getBorder());
-
-		freeWorld = false;
-		logIn(plugin);
-		hover(DRAGON_DAGGER, "Wield");
-		assertNull(findItemRow("Dragon dagger").getBorder());
-
-		hover(DRAGON_DAGGER, "Use");
-		assertNotNull(findItemRow("Dragon dagger").getBorder());
-	}
-
-	@Test
 	public void namesOfMembersItemsAreTheSameOnFreeWorlds() throws Exception
 	{
 		freeWorld = true;
@@ -1036,29 +967,6 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 		assertEquals(List.of("Dragon dagger"), rows());
-	}
-
-	@Test
-	public void overriddenItemsAreNoLongerMarkedOnceTheListIsOff() throws Exception
-	{
-		startPlugin();
-		createList("Junk", IRON_ORE);
-		openEditor("Junk");
-		settle();
-		hover(IRON_ORE, "Use");
-		assertNotNull(findItemRow("Iron ore").getBorder());
-
-		onEdt(() -> panel.setPaused(true));
-		settle();
-		assertNull(findItemRow("Iron ore").getBorder());
-
-		onEdt(() -> panel.setPaused(false));
-		settle();
-		assertNotNull(findItemRow("Iron ore").getBorder());
-
-		onEdt(() -> find(panel, JCheckBox.class, b -> true).doClick(0));
-		settle();
-		assertNull(findItemRow("Iron ore").getBorder());
 	}
 
 	@Test
@@ -1507,30 +1415,6 @@ public class DropListsTest
 	private static void onEdt(Runnable r) throws Exception
 	{
 		SwingUtilities.invokeAndWait(r);
-	}
-
-	/** Moves the mouse over an inventory item after other plugins gave it this left-click option. */
-	private void hover(int itemId, String option) throws Exception
-	{
-		Widget widget = mock(Widget.class);
-		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
-		when(widget.getItemId()).thenReturn(itemId);
-		MenuEntry entry = mock(MenuEntry.class);
-		when(entry.getOption()).thenReturn(option);
-		when(entry.getWidget()).thenReturn(widget);
-		Menu menu = mock(Menu.class);
-		when(menu.getMenuEntries()).thenReturn(new MenuEntry[]{mock(MenuEntry.class), entry});
-		when(client.getMenu()).thenReturn(menu);
-		injector.getInstance(LeftClickTracker.class).onPostMenuSort(new PostMenuSort());
-		settle();
-	}
-
-	private void logIn(DropListsPlugin plugin) throws Exception
-	{
-		GameStateChanged event = new GameStateChanged();
-		event.setGameState(GameState.LOGGED_IN);
-		plugin.onGameStateChanged(event);
-		settle();
 	}
 
 	private DropListsPlugin startPlugin() throws Exception

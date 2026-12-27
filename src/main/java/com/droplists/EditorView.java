@@ -62,7 +62,6 @@ class EditorView extends JPanel
 	private final DropListsPanel panel;
 	private final DropListManager dropListManager;
 	private final ItemLookup itemLookup;
-	private final LeftClickTracker leftClickTracker;
 	private final ItemManager itemManager;
 	private final String listId;
 
@@ -74,7 +73,6 @@ class EditorView extends JPanel
 
 	// The items on the list by name, as different items can share one. Null until loaded.
 	private Map<String, List<ListedItem>> itemsByName;
-	private LeftClickTracker.Overrides overrides = LeftClickTracker.Overrides.EMPTY;
 
 	// Cached search results for the current searchField text so pressing Enter does not re-scan.
 	private String lastSearchText;
@@ -84,13 +82,12 @@ class EditorView extends JPanel
 	private final Set<Integer> pendingValueIds = new HashSet<>();
 
 	EditorView(DropListsPanel panel, DropListManager dropListManager, ItemLookup itemLookup,
-		LeftClickTracker leftClickTracker, ItemManager itemManager, DropList list)
+		ItemManager itemManager, DropList list)
 	{
 		super(new BorderLayout(0, 8));
 		this.panel = panel;
 		this.dropListManager = dropListManager;
 		this.itemLookup = itemLookup;
-		this.leftClickTracker = leftClickTracker;
 		this.itemManager = itemManager;
 		this.listId = list.getId();
 		setOpaque(false);
@@ -113,8 +110,6 @@ class EditorView extends JPanel
 
 		refreshToggle();
 		showRows();
-		// Before the items, so that these are drawn only once
-		refreshOverrides();
 		loadItems();
 	}
 
@@ -138,11 +133,7 @@ class EditorView extends JPanel
 		backButton.addActionListener(e -> panel.closeEditor());
 
 		JCheckBox enabledBox = DropListsPanel.createCheckBox(list.isEnabled(), "Toggle left-click drop on/off",
-			enabled ->
-			{
-				dropListManager.setListEnabled(listId, enabled);
-				refreshOverrides();
-			});
+			enabled -> dropListManager.setListEnabled(listId, enabled));
 
 		JPanel toggle = new JPanel(new BorderLayout(4, 0));
 		toggle.setOpaque(false);
@@ -167,22 +158,6 @@ class EditorView extends JPanel
 		{
 			showRows();
 		}
-	}
-
-	void refreshOverrides()
-	{
-		leftClickTracker.getOverrides(loaded ->
-		{
-			if (!panel.isOpen(this) || loaded.equals(overrides))
-			{
-				return;
-			}
-			overrides = loaded;
-			if (itemsByName != null)
-			{
-				showRows();
-			}
-		});
 	}
 
 	private JPanel buildFields(DropList list)
@@ -531,7 +506,6 @@ class EditorView extends JPanel
 		JPanel east = new JPanel(new BorderLayout());
 		east.setOpaque(false);
 		long value = 0;
-		LeftClickTracker.OverrideInfo override = null;
 		if (listed)
 		{
 			for (ListedItem item : listedItems)
@@ -540,16 +514,11 @@ class EditorView extends JPanel
 				{
 					value = item.getValue();
 				}
-				if (override == null && item.isDroppable())
-				{
-					override = overrides.find(item.getId());
-				}
 			}
 		}
 		else
 		{
 			value = searchResultValues.getOrDefault(iconId, 0L);
-			override = overrides.find(iconId);
 		}
 
 		boolean valuable = itemLookup.isValuable(value);
@@ -559,13 +528,9 @@ class EditorView extends JPanel
 			JLabel valueLabel = DropListsPanel.createSmallLabel(QuantityFormatter.quantityToStackSize(value) + " gp");
 			valueLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
 			east.add(valueLabel, BorderLayout.CENTER);
-		}
-
-		if (override != null || valuable)
-		{
 			row.setBorder(WARNING_BORDER);
 		}
-		String tooltip = buildRowTooltip(name, listed, valuable, value, override);
+		String tooltip = buildRowTooltip(name, listed, valuable, value);
 		row.setToolTipText(tooltip);
 
 		row.add(new ItemIcon(itemManager, iconId), BorderLayout.WEST);
@@ -638,40 +603,21 @@ class EditorView extends JPanel
 		return row;
 	}
 
-	private String buildRowTooltip(String name, boolean listed, boolean valuable, long value,
-		LeftClickTracker.OverrideInfo override)
+	private String buildRowTooltip(String name, boolean listed, boolean valuable, long value)
 	{
-		String overrideText = override != null
-			? "Overridden to " + override.getOption() + " by another plugin"
-			: null;
-
-		if (valuable && !listed)
+		if (!valuable)
 		{
-			String valueLine = name + " is worth " + QuantityFormatter.formatNumber(value) + " gp";
-			String blockedLine = "Cannot be added: at or above the "
-				+ QuantityFormatter.formatNumber(itemLookup.getValueThreshold()) + " gp value threshold";
-			StringBuilder html = new StringBuilder("<html>")
-				.append(DropListsPanel.escape(valueLine))
-				.append("<br>")
-				.append(DropListsPanel.escape(blockedLine));
-			if (overrideText != null)
-			{
-				html.append("<br>").append(DropListsPanel.escape(overrideText));
-			}
-			return html.append("</html>").toString();
+			return name;
 		}
-
-		if (overrideText == null)
+		String valueLine = name + " is worth " + QuantityFormatter.formatNumber(value) + " gp";
+		if (listed)
 		{
-			return valuable ? name + " is worth " + QuantityFormatter.formatNumber(value) + " gp" : name;
+			return valueLine;
 		}
-
-		if (valuable)
-		{
-			return "<html>" + DropListsPanel.escape(name + " is worth " + QuantityFormatter.formatNumber(value) + " gp")
-				+ "<br>" + DropListsPanel.escape(overrideText) + "</html>";
-		}
-		return name + " - " + overrideText;
+		String blockedLine = "Cannot be added: at or above the "
+			+ QuantityFormatter.formatNumber(itemLookup.getValueThreshold()) + " gp value threshold";
+		return "<html>" + DropListsPanel.escape(valueLine)
+			+ "<br>" + DropListsPanel.escape(blockedLine) + "</html>";
 	}
 
 	private static boolean isRepeatedClick()

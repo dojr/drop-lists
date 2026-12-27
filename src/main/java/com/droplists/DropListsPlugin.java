@@ -25,7 +25,6 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
-import net.runelite.client.events.PluginChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.input.KeyManager;
@@ -74,9 +73,6 @@ public class DropListsPlugin extends Plugin
 	private MenuEntrySwapService menuEntrySwapService;
 
 	@Inject
-	private LeftClickTracker leftClickTracker;
-
-	@Inject
 	private OverlayManager overlayManager;
 
 	@Inject
@@ -110,11 +106,9 @@ public class DropListsPlugin extends Plugin
 	protected void startUp()
 	{
 		eventBus.register(menuEntrySwapService);
-		eventBus.register(leftClickTracker);
 		dropListManager.load();
 
 		panel = injector.getInstance(DropListsPanel.class);
-		leftClickTracker.setChangeListener(() -> SwingUtilities.invokeLater(panel::refreshOverrides));
 
 		final BufferedImage icon = ImageUtil.loadImageResource(DropListsPlugin.class, "icon.png");
 		navButton = NavigationButton.builder()
@@ -139,11 +133,8 @@ public class DropListsPlugin extends Plugin
 		clientThread.invoke(overlay::clearCache);
 		clientToolbar.removeNavigation(navButton);
 		navButton = null;
-		leftClickTracker.setChangeListener(() -> {});
 		panel = null;
 		dropListManager.shutdown();
-		leftClickTracker.clear();
-		eventBus.unregister(leftClickTracker);
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");
 	}
@@ -171,7 +162,6 @@ public class DropListsPlugin extends Plugin
 	@Subscribe
 	public void onProfileChanged(ProfileChanged event)
 	{
-		leftClickTracker.clear();
 		clientThread.invoke(overlay::clearCache);
 		// The lists and the panel belong to the Swing EDT
 		SwingUtilities.invokeLater(() ->
@@ -196,19 +186,6 @@ public class DropListsPlugin extends Plugin
 				SwingUtilities.invokeLater(panel::refreshEditorRows);
 			}
 		}
-		else if (event.getGroup().equals(LeftClickTracker.SWAPPER_CONFIG_GROUP)
-			&& LeftClickTracker.isRelevantSwapperKey(event.getKey()))
-		{
-			leftClickTracker.invalidateSwapperConfig();
-			SwingUtilities.invokeLater(panel::refreshOverrides);
-		}
-	}
-
-	@Subscribe
-	public void onPluginChanged(PluginChanged event)
-	{
-		leftClickTracker.clear();
-		SwingUtilities.invokeLater(panel::refreshOverrides);
 	}
 
 	@Subscribe
@@ -218,7 +195,6 @@ public class DropListsPlugin extends Plugin
 		if (event.getGameState() == GameState.LOGGED_IN)
 		{
 			overlay.clearCache();
-			leftClickTracker.clearItems();
 		}
 	}
 
