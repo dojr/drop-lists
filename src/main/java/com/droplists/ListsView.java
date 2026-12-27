@@ -85,12 +85,20 @@ class ListsView extends JPanel
 		allBox = DropListsPanel.createCheckBox(true, "<html>Turn all lists off, and back on again as they were.<br>"
 			+ "You can set a hotkey for this in the plugin's settings.</html>", on -> panel.setPaused(!on));
 
+		JLabel priorityNote = DropListsPanel.createSmallLabel("<html>Active lists have priority over other<br>"
+			+ "plugins for left-click drop. Disable<br>when done with an activity.</html>");
+
+		JPanel header = new JPanel(new BorderLayout(0, 4));
+		header.setOpaque(false);
+		header.add(buildTitle(), BorderLayout.NORTH);
+		header.add(priorityNote, BorderLayout.SOUTH);
+
 		JPanel lists = new JPanel(new BorderLayout(0, 8));
 		lists.setOpaque(false);
 		lists.add(buildActions(), BorderLayout.NORTH);
 		lists.add(buildLists(), BorderLayout.CENTER);
 
-		add(buildTitle(), BorderLayout.NORTH);
+		add(header, BorderLayout.NORTH);
 		add(lists, BorderLayout.CENTER);
 	}
 

@@ -2,6 +2,8 @@
 
 RuneLite plugin for managing toggleable item lists that swap inventory left-click to **Drop**.
 
+> **Priority:** Active drop lists take priority over other plugins (including Menu Entry Swapper) for inventory left-click **Drop**, so you can toggle lists on and off for an activity without changing other plugins. Simply disable the list (or turn all lists off) when you are done with an activity. Hold **Shift** to use Shift-click swaps.
+
 ## Usage
 
 1. Open the **Drop Lists** side panel.

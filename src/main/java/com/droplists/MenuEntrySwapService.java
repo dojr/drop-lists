@@ -8,6 +8,7 @@ import javax.inject.Singleton;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
+import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
@@ -81,13 +82,15 @@ class MenuEntrySwapService
 		return active.length > 0 && Arrays.binarySearch(active, itemId) >= 0;
 	}
 
-	// Runs ahead of default-priority swappers (including RuneLite's Menu Entry Swapper)
-	// so explicit per-item swaps and Shift-click overrides cleanly take precedence.
-	@Subscribe(priority = 1)
+	// Runs after default-priority swappers (including RuneLite's Menu Entry Swapper)
+	// so active drop lists take priority for left-click Drop without changing other plugins.
+	// Runs ahead of LeftClickTracker (-1000) so external overrides running even later are still detected.
+	@Subscribe(priority = -500)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
 		final int[] active = this.activeItemIdsArray;
-		if (active.length == 0 || client.isMenuOpen() || client.isWidgetSelected())
+		if (active.length == 0 || client.isMenuOpen() || client.isWidgetSelected()
+			|| client.isKeyPressed(KeyCode.KC_SHIFT))
 		{
 			return;
 		}
@@ -135,12 +138,17 @@ class MenuEntrySwapService
 				continue;
 			}
 
-			// Drop is op4/op5 which are CC_OP_LOW_PRIORITY, making them right-click only.
-			// Promote to CC_OP so it can become the left-click action.
+			// Drop is op4/op5 which are CC_OP_LOW_PRIORITY, making them right-click only,
+			// or may have been deprioritized by another swapper. Promote so it becomes left-click.
 			boolean modified = false;
 			if (type == MenuAction.CC_OP_LOW_PRIORITY)
 			{
 				entry.setType(MenuAction.CC_OP);
+				modified = true;
+			}
+			if (entry.isDeprioritized())
+			{
+				entry.setDeprioritized(false);
 				modified = true;
 			}
 

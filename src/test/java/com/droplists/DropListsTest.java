@@ -57,6 +57,7 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.config.ConfigProfile;
 import net.runelite.client.config.Keybind;
 import net.runelite.client.eventbus.EventBus;
+import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
@@ -890,15 +891,86 @@ public class DropListsTest
 	}
 
 	@Test
+	public void dropListsTakesPriorityOverOtherSwappersExceptShiftClick() throws Exception
+	{
+		createList("Junk", DRAGON_DAGGER);
+
+		Widget widget = mock(Widget.class);
+		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
+		when(widget.getItemId()).thenReturn(DRAGON_DAGGER);
+
+		MenuEntry examine = mock(MenuEntry.class);
+		when(examine.getOption()).thenReturn("Examine");
+		when(examine.getType()).thenReturn(MenuAction.CC_OP_LOW_PRIORITY);
+		when(examine.getWidget()).thenReturn(widget);
+
+		MenuEntry drop = mock(MenuEntry.class);
+		when(drop.getOption()).thenReturn("Drop");
+		when(drop.getType()).thenReturn(MenuAction.CC_OP_LOW_PRIORITY);
+		when(drop.isDeprioritized()).thenReturn(true);
+		when(drop.getWidget()).thenReturn(widget);
+
+		MenuEntry wield = mock(MenuEntry.class);
+		when(wield.getOption()).thenReturn("Wield");
+		when(wield.getType()).thenReturn(MenuAction.CC_OP);
+		when(wield.getWidget()).thenReturn(widget);
+
+		MenuEntry use = mock(MenuEntry.class);
+		when(use.getOption()).thenReturn("Use");
+		when(use.getType()).thenReturn(MenuAction.WIDGET_TARGET);
+		when(use.getWidget()).thenReturn(widget);
+
+		MenuEntry[] entries = {examine, drop, wield, use};
+		Menu menu = mock(Menu.class);
+		when(menu.getMenuEntries()).thenReturn(entries);
+		when(client.getMenu()).thenReturn(menu);
+
+		// A default-priority swapper (like Menu Entry Swapper) swaps Wield to left-click
+		Object fakeSwapper = new Object()
+		{
+			@Subscribe
+			public void onPostMenuSort(PostMenuSort event)
+			{
+				MenuEntry[] current = client.getMenu().getMenuEntries();
+				for (int i = 0; i < current.length - 1; i++)
+				{
+					if ("Wield".equals(current[i].getOption()))
+					{
+						MenuEntry top = current[current.length - 1];
+						current[current.length - 1] = current[i];
+						current[i] = top;
+						break;
+					}
+				}
+			}
+		};
+
+		EventBus realBus = new EventBus();
+		realBus.register(fakeSwapper);
+		realBus.register(injector.getInstance(MenuEntrySwapService.class));
+		realBus.post(new PostMenuSort());
+
+		assertEquals("Drop", entries[entries.length - 1].getOption());
+		verify(drop).setType(MenuAction.CC_OP);
+		verify(drop).setDeprioritized(false);
+
+		// Holding Shift lets Shift-click swaps win instead of forcing Drop
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(true);
+		realBus.post(new PostMenuSort());
+		assertEquals("Wield", entries[entries.length - 1].getOption());
+		when(client.isKeyPressed(KeyCode.KC_SHIFT)).thenReturn(false);
+
+		// The lists view displays the priority reminder at the top
+		assertNotNull(find(panel, JLabel.class, l -> l.getText().contains("priority") && l.getText().contains("Disable")));
+	}
+
+	@Test
 	public void editorHighlightsOverriddenItemsWithRedOutlineAndTooltip() throws Exception
 	{
 		Plugin swapper = mock(Plugin.class);
 		when(swapper.getName()).thenReturn("Menu Entry Swapper");
 		when(pluginManager.getPlugins()).thenReturn(List.of(swapper));
 		when(pluginManager.isPluginActive(swapper)).thenReturn(true);
-		when(configManager.getConfigurationKeys("menuentryswapper.item_"))
-			.thenReturn(List.of("menuentryswapper.item_" + COPPER_ORE, "menuentryswapper.item_" + DRAGON_DAGGER));
-		config.put("item_" + COPPER_ORE, "4");
 		config.put("item_" + DRAGON_DAGGER, "-1");
 		startPlugin();
 
@@ -906,27 +978,29 @@ public class DropListsTest
 		openEditor("Junk");
 		settle();
 
-		JPanel daggerRow = findItemRow("Dragon dagger(p++)");
-		assertNotNull(daggerRow.getBorder());
-		assertTrue(daggerRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
-
-		// Swapping to Drop is not an override, and unlisted/normal items have no red outline
+		// Drop Lists takes priority over Menu Entry Swapper, so MES swaps do not mark items as overridden
+		assertNull(findItemRow("Dragon dagger(p++)").getBorder());
 		assertNull(findItemRow("Copper ore").getBorder());
 		assertNull(findItemRow("Iron ore").getBorder());
 
-		// Search results also show the red outline and tooltip while adding items
-		search("dragon dagger");
-		JPanel searchRow = findItemRow("Dragon dagger");
-		assertNotNull(searchRow.getBorder());
-		assertTrue(searchRow.getToolTipText().contains("Overridden to Use by Menu Entry Swapper"));
+		// Hovering an MES-swapped item that still drops as expected does not trigger a false warning
+		hover(DRAGON_DAGGER_PP, "Drop");
+		assertNull(findItemRow("Dragon dagger(p++)").getBorder());
 
-		// Other-plugin overrides update live while the editor is open
-		search("");
+		// Other-plugin overrides running after Drop Lists still show the red outline and tooltip
 		hover(IRON_ORE, "Use");
 		JPanel ironRow = findItemRow("Iron ore");
 		assertNotNull(ironRow.getBorder());
 		assertTrue(ironRow.getToolTipText().contains("Overridden to Use by another plugin"));
 
+		// Search results also show the red outline and tooltip for seen overrides
+		hover(DRAGON_DAGGER, "Sharpen");
+		search("dragon dagger");
+		JPanel searchRow = findItemRow("Dragon dagger");
+		assertNotNull(searchRow.getBorder());
+		assertTrue(searchRow.getToolTipText().contains("Overridden to Sharpen by another plugin"));
+
+		search("");
 		hover(IRON_ORE, "Drop");
 		assertNull(findItemRow("Iron ore").getBorder());
 	}

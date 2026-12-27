@@ -641,14 +641,9 @@ class EditorView extends JPanel
 	private String buildRowTooltip(String name, boolean listed, boolean valuable, long value,
 		LeftClickTracker.OverrideInfo override)
 	{
-		String overrideText = null;
-		if (override != null)
-		{
-			String source = override.getSource() == LeftClickTracker.Source.MENU_ENTRY_SWAPPER
-				? "Menu Entry Swapper"
-				: "another plugin";
-			overrideText = "Overridden to " + override.getOption() + " by " + source;
-		}
+		String overrideText = override != null
+			? "Overridden to " + override.getOption() + " by another plugin"
+			: null;
 
 		if (valuable && !listed)
 		{

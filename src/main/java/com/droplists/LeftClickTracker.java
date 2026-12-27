@@ -2,7 +2,6 @@ package com.droplists;
 
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -32,8 +31,8 @@ import net.runelite.client.plugins.PluginManager;
 import net.runelite.client.util.Text;
 
 /**
- * Tracks inventory left-click overrides from RuneLite's Menu Entry Swapper and other plugins
- * so the list editor can warn when an item's Drop swap is overridden.
+ * Tracks inventory left-click overrides from other plugins running after Drop Lists
+ * so the list editor can warn if something still overrides an item's Drop swap.
  */
 @Singleton
 class LeftClickTracker
@@ -45,46 +44,28 @@ class LeftClickTracker
 	private static final String USE = "Use";
 	private static final String DROP = "Drop";
 
-	enum Source
-	{
-		MENU_ENTRY_SWAPPER,
-		OTHER
-	}
-
 	@Value
 	static class OverrideInfo
 	{
-		Source source;
 		String option;
 	}
 
-	/** Snapshot of active left-click overrides (MES or other plugins) for O(1) EDT lookups. */
+	/** Snapshot of active left-click overrides from other plugins for O(1) EDT lookups. */
 	@EqualsAndHashCode
 	static final class Overrides
 	{
-		static final Overrides EMPTY = new Overrides(Collections.emptyMap(), Collections.emptyMap());
+		static final Overrides EMPTY = new Overrides(Collections.emptyMap());
 
-		private final Map<Integer, OverrideInfo> byVariationId;
 		private final Map<Integer, OverrideInfo> byExactItemId;
 
-		Overrides(Map<Integer, OverrideInfo> byVariationId, Map<Integer, OverrideInfo> byExactItemId)
+		Overrides(Map<Integer, OverrideInfo> byExactItemId)
 		{
-			this.byVariationId = byVariationId;
 			this.byExactItemId = byExactItemId;
 		}
 
 		OverrideInfo find(int itemId)
 		{
-			if (byExactItemId.isEmpty() && byVariationId.isEmpty())
-			{
-				return null;
-			}
-			OverrideInfo exact = byExactItemId.get(itemId);
-			if (exact != null)
-			{
-				return exact;
-			}
-			return byVariationId.isEmpty() ? null : byVariationId.get(ItemVariationMapping.map(itemId));
+			return byExactItemId.isEmpty() ? null : byExactItemId.get(itemId);
 		}
 	}
 
@@ -266,7 +247,12 @@ class LeftClickTracker
 	/** Returns the left-click option an item should have going by the settings. */
 	private String getExpectedOption(int itemId, boolean swapperActive)
 	{
-		// Runs after Drop Lists, so it has the last word
+		// Drop Lists runs after Menu Entry Swapper, so an active drop list takes priority
+		ItemMeta meta = getItemMeta(itemId);
+		if (menuEntrySwapService.isActive(itemId) && meta.droppable)
+		{
+			return DROP;
+		}
 		if (swapperActive)
 		{
 			String option = getSwapperOption(itemId);
@@ -275,8 +261,7 @@ class LeftClickTracker
 				return option;
 			}
 		}
-		ItemMeta meta = getItemMeta(itemId);
-		return menuEntrySwapService.isActive(itemId) && meta.droppable ? DROP : meta.originalOption;
+		return meta.originalOption;
 	}
 
 	/** The game puts the first of an item's first three options above Use. */
@@ -387,8 +372,8 @@ class LeftClickTracker
 	}
 
 	/**
-	 * Collects active left-click overrides (non-Drop swaps from MES or other plugins) and passes
-	 * them to the callback on the EDT.
+	 * Collects active left-click overrides (non-Drop swaps from other plugins running after Drop Lists)
+	 * and passes them to the callback on the EDT.
 	 */
 	void getOverrides(Consumer<Overrides> callback)
 	{
@@ -408,66 +393,22 @@ class LeftClickTracker
 
 	private Overrides collectOverrides()
 	{
+		if (seenOptions.isEmpty())
+		{
+			return Overrides.EMPTY;
+		}
+
 		boolean swapperActive = isSwapperActive();
-		Map<Integer, OverrideInfo> byVariationId = Collections.emptyMap();
-		Map<Integer, OverrideInfo> byExactItemId = Collections.emptyMap();
-
-		if (swapperActive)
+		Map<Integer, OverrideInfo> map = new HashMap<>(seenOptions.size() * 4 / 3 + 1);
+		for (Map.Entry<Integer, String> entry : seenOptions.entrySet())
 		{
-			String prefix = SWAPPER_CONFIG_GROUP + "." + SWAPPER_ITEM_PREFIX;
-			List<String> keys = configManager.getConfigurationKeys(prefix);
-			if (!keys.isEmpty())
+			int itemId = entry.getKey();
+			String option = entry.getValue();
+			if (!DROP.equals(option) && !option.equals(getExpectedOption(itemId, swapperActive)))
 			{
-				Map<Integer, OverrideInfo> map = new HashMap<>(keys.size() * 4 / 3 + 1);
-				for (String key : keys)
-				{
-					int itemId;
-					try
-					{
-						itemId = Integer.parseInt(key.substring(prefix.length()));
-					}
-					catch (NumberFormatException ex)
-					{
-						continue;
-					}
-					String cfg = configManager.getConfiguration(SWAPPER_CONFIG_GROUP, SWAPPER_ITEM_PREFIX + itemId);
-					if (cfg == null || cfg.isEmpty())
-					{
-						continue;
-					}
-					String option = resolveSwapperOption(itemManager.getItemComposition(itemId), cfg);
-					if (option != null && !DROP.equals(option))
-					{
-						map.put(itemId, new OverrideInfo(Source.MENU_ENTRY_SWAPPER, option));
-					}
-				}
-				if (!map.isEmpty())
-				{
-					byVariationId = map;
-				}
+				map.put(itemId, new OverrideInfo(option));
 			}
 		}
-
-		if (!seenOptions.isEmpty())
-		{
-			Map<Integer, OverrideInfo> map = new HashMap<>(seenOptions.size() * 4 / 3 + 1);
-			for (Map.Entry<Integer, String> entry : seenOptions.entrySet())
-			{
-				int itemId = entry.getKey();
-				String option = entry.getValue();
-				if (!DROP.equals(option) && !option.equals(getExpectedOption(itemId, swapperActive)))
-				{
-					map.put(itemId, new OverrideInfo(Source.OTHER, option));
-				}
-			}
-			if (!map.isEmpty())
-			{
-				byExactItemId = map;
-			}
-		}
-
-		return byVariationId.isEmpty() && byExactItemId.isEmpty()
-			? Overrides.EMPTY
-			: new Overrides(byVariationId, byExactItemId);
+		return map.isEmpty() ? Overrides.EMPTY : new Overrides(map);
 	}
 }
