@@ -107,6 +107,8 @@ public class DropListsTest
 	private static final int PAYDIRT = 12011;
 	private static final int DAMAGED_ARMOUR = 697;
 	private static final int UNDROPPABLE = 98765;
+	private static final int COSMIC_TALISMAN = 1454;
+	private static final int COSMIC_TALISMAN_NOTED = 1455;
 
 	/** Queues work like the game does, so tests decide when the next frame runs. */
 	private static class FakeClientThread extends ClientThread
@@ -203,7 +205,8 @@ public class DropListsTest
 
 		switchProfile(1);
 		when(client.getGameState()).thenReturn(GameState.LOGGED_IN);
-		when(itemManager.canonicalize(anyInt())).thenAnswer(i -> i.getArgument(0));
+		when(itemManager.canonicalize(anyInt())).thenAnswer(i ->
+			i.<Integer>getArgument(0) == COSMIC_TALISMAN_NOTED ? COSMIC_TALISMAN : i.getArgument(0));
 		when(itemManager.getItemComposition(anyInt())).thenAnswer(i ->
 		{
 			ItemComposition composition = mock(ItemComposition.class);
@@ -212,6 +215,9 @@ public class DropListsTest
 			boolean members = itemId == DRAGON_DAGGER || itemId == DRAGON_DAGGER_PP;
 			when(composition.getName()).thenReturn(getItemName(itemId) + (members && freeWorld ? " (Members)" : ""));
 			when(composition.getMembersName()).thenReturn(getItemName(itemId));
+			when(composition.getNote()).thenReturn(itemId == COSMIC_TALISMAN_NOTED ? 799 : -1);
+			when(composition.getLinkedNoteId()).thenReturn(itemId == COSMIC_TALISMAN_NOTED ? COSMIC_TALISMAN
+				: itemId == COSMIC_TALISMAN ? COSMIC_TALISMAN_NOTED : -1);
 			when(composition.getInventoryActions()).thenReturn(new String[]{null,
 				members && !freeWorld ? "Wield" : null, null, null,
 				itemId == UNDROPPABLE ? "Destroy" : "Drop"});
@@ -695,6 +701,101 @@ public class DropListsTest
 
 		onEdt(() -> manager.setListEnabled(list.getId(), false));
 		assertEquals("Use", leftClickOption(PRAYER_POTION_1));
+	}
+
+	@Test
+	public void notedItemAddedFromTheInventoryIsDropped() throws Exception
+	{
+		DropListsPlugin plugin = startPlugin();
+		DropList list = createList("Junk", IRON_ORE);
+		openEditor("Junk");
+		settle();
+		assertEquals("Use", leftClickOption(COSMIC_TALISMAN_NOTED));
+		assertNull(highlight(COSMIC_TALISMAN_NOTED, 5));
+
+		openInventoryMenu(plugin, COSMIC_TALISMAN_NOTED).click("Add to drop list");
+		settle();
+		assertEquals(List.of("Iron ore", "Cosmic talisman"), rows());
+		assertTrue(notedBox("Cosmic talisman").isSelected());
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN_NOTED));
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN));
+		assertEquals(pluginConfig.highlightColor(), highlight(COSMIC_TALISMAN_NOTED, 5));
+
+		// Removing the noted item keeps the un-noted one
+		openInventoryMenu(plugin, COSMIC_TALISMAN_NOTED).click("Remove from drop list");
+		settle();
+		assertEquals(List.of(IRON_ORE, COSMIC_TALISMAN), list.getItemIds());
+		assertFalse(notedBox("Cosmic talisman").isSelected());
+		assertEquals("Use", leftClickOption(COSMIC_TALISMAN_NOTED));
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN));
+		assertNull(highlight(COSMIC_TALISMAN_NOTED, 5));
+
+		// Removing the un-noted item removes both
+		openInventoryMenu(plugin, COSMIC_TALISMAN_NOTED).click("Add to drop list");
+		settle();
+		openInventoryMenu(plugin, COSMIC_TALISMAN).click("Remove from drop list");
+		settle();
+		assertEquals(List.of("Iron ore"), rows());
+		assertEquals("Use", leftClickOption(COSMIC_TALISMAN_NOTED));
+	}
+
+	@Test
+	public void notedItemsAreOnlyDroppedWhenTicked() throws Exception
+	{
+		DropList list = createList("Junk", IRON_ORE, COSMIC_TALISMAN);
+		openEditor("Junk");
+		settle();
+		assertNull("has no noted form", notedBox("Iron ore"));
+		assertFalse(notedBox("Cosmic talisman").isSelected());
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN));
+		assertEquals("Use", leftClickOption(COSMIC_TALISMAN_NOTED));
+
+		onEdt(() -> notedBox("Cosmic talisman").doClick(0));
+		assertTrue(notedBox("Cosmic talisman").isSelected());
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN_NOTED));
+
+		// It is saved and shared, and still counts as one item
+		String shared = manager.exportList(list);
+		onEdt(manager::load);
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN_NOTED));
+		back();
+		assertNotNull(findButton(text -> text.contains("2 items")));
+		onEdt(() -> find(panel, ListsView.class, v -> true).importList(shared));
+		settle();
+		assertTrue(notedBox("Cosmic talisman").isSelected());
+
+		onEdt(() -> notedBox("Cosmic talisman").doClick(0));
+		assertFalse(notedBox("Cosmic talisman").isSelected());
+		assertEquals(List.of("Iron ore", "Cosmic talisman"), rows());
+	}
+
+	@Test
+	public void listsFromOlderVersionsDoNotDropNotedItems() throws Exception
+	{
+		config.put(DropListsConfig.LISTS_KEY,
+			"[{\"id\":\"a\",\"name\":\"Old\",\"itemIds\":[1454],\"enabled\":true}]");
+		onEdt(() ->
+		{
+			manager.load();
+			panel.reload();
+		});
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN));
+		assertEquals("Use", leftClickOption(COSMIC_TALISMAN_NOTED));
+
+		openEditor("Old");
+		settle();
+		onEdt(() -> notedBox("Cosmic talisman").doClick(0));
+		assertEquals("Drop", leftClickOption(COSMIC_TALISMAN_NOTED));
+	}
+
+	@Test
+	public void notedCannotBeTickedForValuableItems() throws Exception
+	{
+		when(itemManager.getItemPrice(COSMIC_TALISMAN)).thenReturn(1_250_000L);
+		createList("Junk", COSMIC_TALISMAN);
+		openEditor("Junk");
+		settle();
+		assertFalse(notedBox("Cosmic talisman").isEnabled());
 	}
 
 	@Test
@@ -1321,6 +1422,15 @@ public class DropListsTest
 			throw new AssertionError("No row for " + name);
 		});
 		settle();
+	}
+
+	/** The box that also drops the noted form of an item, or null if its row has none. */
+	private JCheckBox notedBox(String name)
+	{
+		Container row = findRows().stream()
+			.filter(r -> find(r, JLabel.class, l -> true).getText().equals(name))
+			.findFirst().orElseThrow();
+		return find(row, JCheckBox.class, b -> true);
 	}
 
 	private List<Container> findRows()

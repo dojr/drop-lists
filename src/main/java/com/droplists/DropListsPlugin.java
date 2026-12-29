@@ -234,12 +234,14 @@ public class DropListsPlugin extends Plugin
 			}
 
 			// Lists hold un-noted ids
-			addMenuEntries(idx, dropListManager.canonicalize(itemId), entry.getTarget(), openListId, showLists);
+			boolean noted = ItemLookup.isNoted(itemManager.getItemComposition(itemId));
+			addMenuEntries(idx, itemManager.canonicalize(itemId), noted, entry.getTarget(), openListId, showLists);
 			break;
 		}
 	}
 
-	private void addMenuEntries(int idx, int itemId, String target, String openListId, boolean showLists)
+	private void addMenuEntries(int idx, int itemId, boolean noted, String target, String openListId,
+		boolean showLists)
 	{
 		List<DropList> lists = dropListManager.getSnapshot();
 		// While a list is being edited, its entry is right in the menu
@@ -249,12 +251,12 @@ public class DropListsPlugin extends Plugin
 			{
 				if (list.getId().equals(openListId))
 				{
-					boolean listed = list.getItemIds().contains(itemId);
+					boolean listed = isListed(list, itemId, noted);
 					client.getMenu().createMenuEntry(idx)
 						.setOption(listed ? "Remove from drop list" : "Add to drop list")
 						.setTarget(target)
 						.setType(MenuAction.RUNELITE)
-						.onClick(e -> toggleItem(list.getId(), itemId, listed));
+						.onClick(e -> toggleItem(list.getId(), itemId, noted, listed));
 					break;
 				}
 			}
@@ -269,22 +271,35 @@ public class DropListsPlugin extends Plugin
 				.createSubMenu();
 			for (DropList list : lists)
 			{
-				boolean listed = list.getItemIds().contains(itemId);
+				boolean listed = isListed(list, itemId, noted);
 				// Index 0 is the bottom, so this keeps the lists in order
 				submenu.createMenuEntry(0)
 					.setOption(listed ? "Remove from" : "Add to")
 					.setTarget(ColorUtil.wrapWithColorTag(Text.escapeJagex(list.getName()), JagexColors.MENU_TARGET))
 					.setType(MenuAction.RUNELITE)
-					.onClick(e -> toggleItem(list.getId(), itemId, listed));
+					.onClick(e -> toggleItem(list.getId(), itemId, noted, listed));
 			}
 		}
 	}
 
-	private void toggleItem(String listId, int itemId, boolean listed)
+	private static boolean isListed(DropList list, int itemId, boolean noted)
+	{
+		return noted ? list.getNotedItemIds().contains(itemId) : list.getItemIds().contains(itemId);
+	}
+
+	private void toggleItem(String listId, int itemId, boolean noted, boolean listed)
 	{
 		if (listed)
 		{
-			panel.removeItem(listId, itemId);
+			if (noted)
+			{
+				// The un-noted item stays on the list
+				SwingUtilities.invokeLater(() -> panel.setNoted(listId, List.of(itemId), false));
+			}
+			else
+			{
+				panel.removeItem(listId, itemId);
+			}
 			return;
 		}
 
@@ -310,6 +325,13 @@ public class DropListsPlugin extends Plugin
 			return;
 		}
 
-		panel.addItem(listId, itemId);
+		if (noted)
+		{
+			SwingUtilities.invokeLater(() -> panel.setNoted(listId, List.of(itemId), true));
+		}
+		else
+		{
+			panel.addItem(listId, itemId);
+		}
 	}
 }

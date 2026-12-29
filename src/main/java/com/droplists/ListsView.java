@@ -349,14 +349,16 @@ class ListsView extends JPanel
 	{
 		if (parsed.getItemIds().isEmpty() || !itemLookup.hasValueThreshold())
 		{
-			DropList created = dropListManager.addImportedList(parsed.getName(), parsed.getItemIds());
+			DropList created = dropListManager.addImportedList(parsed.getName(), parsed.getItemIds(),
+				parsed.getNotedItemIds());
 			panel.openEditor(created.getId());
 			return;
 		}
 
 		itemLookup.filterByValue(parsed.getItemIds(), result ->
 		{
-			DropList created = dropListManager.addImportedList(parsed.getName(), result.getAllowedIds());
+			DropList created = dropListManager.addImportedList(parsed.getName(), result.getAllowedIds(),
+				parsed.getNotedItemIds());
 			panel.openEditor(created.getId());
 			if (!result.getBlockedNames().isEmpty())
 			{
@@ -414,7 +416,7 @@ class ListsView extends JPanel
 				return;
 			}
 
-			DropList created = dropListManager.addImportedList("Imported list", allowedIds);
+			DropList created = dropListManager.addImportedList("Imported list", allowedIds, Set.of());
 			panel.openEditor(created.getId(), true);
 			if (!result.getBlockedByValue().isEmpty() || !result.getUnknown().isEmpty())
 			{

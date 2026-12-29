@@ -22,7 +22,6 @@ import javax.inject.Singleton;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.client.config.ConfigManager;
-import net.runelite.client.game.ItemManager;
 
 @Slf4j
 @Singleton
@@ -35,9 +34,6 @@ class DropListManager
 
 	@Inject
 	private Gson gson;
-
-	@Inject
-	private ItemManager itemManager;
 
 	@Inject
 	private MenuEntrySwapService menuEntrySwapService;
@@ -70,7 +66,11 @@ class DropListManager
 				{
 					lists.addAll(loaded);
 					// Lists imported by older versions can contain nulls
-					lists.forEach(list -> list.setItemIds(cleanItems(list.getItemIds())));
+					lists.forEach(list ->
+					{
+						list.setItemIds(cleanItems(list.getItemIds()));
+						list.setNotedItemIds(cleanNoted(list.getNotedItemIds(), list.getItemIds()));
+					});
 				}
 			}
 			catch (JsonSyntaxException ex)
@@ -97,7 +97,7 @@ class DropListManager
 
 	DropList createList(String name)
 	{
-		DropList list = new DropList(UUID.randomUUID().toString(), name, new ArrayList<>(), true);
+		DropList list = new DropList(UUID.randomUUID().toString(), name, new ArrayList<>(), new LinkedHashSet<>(), true);
 		lists.add(list);
 		save();
 		return list;
@@ -125,12 +125,14 @@ class DropListManager
 			return null;
 		}
 
-		return new DropList(null, parsed.getName(), cleanItems(parsed.getItemIds()), false);
+		List<Integer> itemIds = cleanItems(parsed.getItemIds());
+		return new DropList(null, parsed.getName(), itemIds, cleanNoted(parsed.getNotedItemIds(), itemIds), false);
 	}
 
-	DropList addImportedList(String name, List<Integer> itemIds)
+	DropList addImportedList(String name, List<Integer> itemIds, Set<Integer> notedItemIds)
 	{
-		DropList list = new DropList(UUID.randomUUID().toString(), name, cleanItems(itemIds), false);
+		List<Integer> cleaned = cleanItems(itemIds);
+		DropList list = new DropList(UUID.randomUUID().toString(), name, cleaned, cleanNoted(notedItemIds, cleaned), false);
 		lists.add(list);
 		save();
 		return list;
@@ -140,6 +142,18 @@ class DropListManager
 	{
 		return itemIds == null ? new ArrayList<>()
 			: itemIds.stream().filter(Objects::nonNull).distinct().collect(Collectors.toList());
+	}
+
+	/** Only items on the list can have their noted form dropped. Lists from older versions have none. */
+	private static Set<Integer> cleanNoted(Set<Integer> notedItemIds, List<Integer> itemIds)
+	{
+		Set<Integer> cleaned = new LinkedHashSet<>();
+		if (notedItemIds != null)
+		{
+			cleaned.addAll(notedItemIds);
+			cleaned.retainAll(new HashSet<>(itemIds));
+		}
+		return cleaned;
 	}
 
 	void deleteList(DropList list)
@@ -220,14 +234,28 @@ class DropListManager
 			}
 
 			list.setItemIds(itemIds);
+			list.getNotedItemIds().retainAll(updated);
 			save();
 		});
 	}
 
-	/** Must be called on the client thread. */
-	int canonicalize(int itemId)
+	/**
+	 * Sets whether the noted forms of these un-noted items are dropped too. Items that are not on the
+	 * list yet are added to it, and turning it off keeps them on the list.
+	 */
+	void setNoted(String listId, Collection<Integer> itemIds, boolean noted)
 	{
-		return itemManager.canonicalize(itemId);
+		findList(listId).ifPresent(list ->
+		{
+			if (noted)
+			{
+				updateItems(listId, List.of(), itemIds);
+			}
+			if (noted ? list.getNotedItemIds().addAll(itemIds) : list.getNotedItemIds().removeAll(itemIds))
+			{
+				save();
+			}
+		});
 	}
 
 	/** Applies the lists. Called after every change to them or to whether they are paused. */
@@ -236,17 +264,20 @@ class DropListManager
 		boolean paused = isPaused();
 		List<DropList> copies = new ArrayList<>(lists.size());
 		Set<Integer> activeItems = new HashSet<>();
+		Set<Integer> activeNotedItems = new HashSet<>();
 		for (DropList list : lists)
 		{
-			copies.add(new DropList(list.getId(), list.getName(), List.copyOf(list.getItemIds()), list.isEnabled()));
+			copies.add(new DropList(list.getId(), list.getName(), List.copyOf(list.getItemIds()),
+				Set.copyOf(list.getNotedItemIds()), list.isEnabled()));
 			if (list.isEnabled() && !paused)
 			{
 				activeItems.addAll(list.getItemIds());
+				activeNotedItems.addAll(list.getNotedItemIds());
 			}
 		}
 
 		snapshot = List.copyOf(copies);
-		menuEntrySwapService.applyActiveItems(activeItems);
+		menuEntrySwapService.applyActiveItems(activeItems, activeNotedItems);
 	}
 
 	void shutdown()

@@ -534,7 +534,20 @@ class EditorView extends JPanel
 		row.setToolTipText(tooltip);
 
 		row.add(new ItemIcon(itemManager, iconId), BorderLayout.WEST);
-		row.add(DropListsPanel.createNameLabel(name), BorderLayout.CENTER);
+		JLabel nameLabel = DropListsPanel.createNameLabel(name);
+		JCheckBox notedBox = listed ? buildNotedBox(listedItems, valuable) : null;
+		if (notedBox == null)
+		{
+			row.add(nameLabel, BorderLayout.CENTER);
+		}
+		else
+		{
+			JPanel text = new JPanel(new BorderLayout());
+			text.setOpaque(false);
+			text.add(nameLabel, BorderLayout.NORTH);
+			text.add(notedBox, BorderLayout.WEST);
+			row.add(text, BorderLayout.CENTER);
+		}
 
 		Runnable action = () ->
 		{
@@ -601,6 +614,40 @@ class EditorView extends JPanel
 			});
 		}
 		return row;
+	}
+
+	/** Sets whether the noted form is dropped too. Null if there is none. */
+	private JCheckBox buildNotedBox(List<ListedItem> items, boolean valuable)
+	{
+		List<Integer> noteableIds = new ArrayList<>(items.size());
+		for (ListedItem item : items)
+		{
+			if (item.isNoteable())
+			{
+				noteableIds.add(item.getId());
+			}
+		}
+		if (noteableIds.isEmpty())
+		{
+			return null;
+		}
+
+		Set<Integer> notedIds = dropListManager.findList(listId).map(DropList::getNotedItemIds).orElse(Set.of());
+		boolean noted = noteableIds.stream().anyMatch(notedIds::contains);
+		// Like adding, turning it on is blocked for valuable items
+		boolean blocked = valuable && !noted;
+		JCheckBox box = DropListsPanel.createCheckBox(noted,
+			blocked ? "Noted items at or above the value threshold cannot be added" : "Also drop noted items",
+			selected -> panel.setNoted(listId, noteableIds, selected));
+		box.setText("Noted");
+		box.setFont(FontManager.getRunescapeSmallFont());
+		box.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		box.setBorder(EMPTY_BORDER);
+		box.setIconTextGap(4);
+		// Keep the cursor in the search box
+		box.setFocusable(false);
+		box.setEnabled(!blocked);
+		return box;
 	}
 
 	private String buildRowTooltip(String name, boolean listed, boolean valuable, long value)
