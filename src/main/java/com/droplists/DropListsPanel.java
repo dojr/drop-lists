@@ -345,10 +345,10 @@ class DropListsPanel extends PluginPanel
 		return field;
 	}
 
-	/** A label for text that can be long: it is cut off instead of widening the panel. */
+	/** A label for text that can be long: it is wrapped or cut off instead of widening the panel. */
 	static JLabel createNameLabel(String name)
 	{
-		JLabel label = new JLabel();
+		JLabel label = new NameLabel();
 		// Names are user input, show them as typed
 		label.putClientProperty("html.disable", Boolean.TRUE);
 		label.setText(name);

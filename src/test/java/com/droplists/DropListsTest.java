@@ -795,7 +795,7 @@ public class DropListsTest
 		createList("Junk", COSMIC_TALISMAN);
 		openEditor("Junk");
 		settle();
-		assertFalse(notedBox("Cosmic talisman").isEnabled());
+		assertNull(notedBox("Cosmic talisman"));
 	}
 
 	@Test
