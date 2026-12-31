@@ -31,6 +31,9 @@ class MenuEntrySwapService
 	@Inject
 	private ItemManager itemManager;
 
+	@Inject
+	private ClueProtectionService clueProtectionService;
+
 	// Written on the Swing EDT (via applyActiveItems/clearAll) and read on the
 	// client thread every frame in onPostMenuSort and DropListsOverlay. Sorted and
 	// never changed after being assigned, so reads never need to lock or box.
@@ -69,7 +72,7 @@ class MenuEntrySwapService
 	{
 		if (Arrays.binarySearch(activeItemIds, itemId) >= 0)
 		{
-			return true;
+			return !clueProtectionService.isProtected(itemId);
 		}
 
 		int[] activeNoted = this.activeNotedItemIds;

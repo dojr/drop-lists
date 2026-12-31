@@ -45,10 +45,15 @@ import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.api.events.MenuOpened;
 import net.runelite.api.events.PostMenuSort;
+import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
+import net.runelite.api.gameval.ItemID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetItem;
 import net.runelite.client.callback.ClientThread;
@@ -1667,6 +1672,146 @@ public class DropListsTest
 		ArgumentCaptor<Color> color = ArgumentCaptor.forClass(Color.class);
 		verify(itemManager, atMost(1)).getItemOutline(eq(itemId), eq(quantity), color.capture());
 		return color.getAllValues().stream().findFirst().orElse(null);
+	}
+
+	@Test
+	public void stashWithdrawProtectsItemsUntilDepositOrClueChange()
+	{
+		DropList list = manager.createList("Gear");
+		manager.updateItems(list.getId(), List.of(), List.of(DRAGON_DAGGER, COPPER_ORE));
+		ClueProtectionService protection = injector.getInstance(ClueProtectionService.class);
+
+		when(client.getTickCount()).thenReturn(10);
+		fireInventoryChanged(protection, COPPER_ORE);
+		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
+		assertEquals("Drop", leftClickOption(COPPER_ORE));
+
+		// Container update before chat message on the same tick
+		when(client.getTickCount()).thenReturn(11);
+		fireInventoryChanged(protection, COPPER_ORE, DRAGON_DAGGER);
+		fireChatMessage(protection, "You withdraw your items from the STASH unit.");
+
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER));
+		assertNull(highlight(DRAGON_DAGGER, 1));
+		assertEquals("Drop", leftClickOption(COPPER_ORE));
+
+		// Equipping and unequipping keeps the item protected
+		when(client.getTickCount()).thenReturn(15);
+		fireInventoryChanged(protection, COPPER_ORE);
+		when(client.getTickCount()).thenReturn(20);
+		fireInventoryChanged(protection, COPPER_ORE, DRAGON_DAGGER);
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER));
+
+		// Depositing into the STASH unit restores left-click drop
+		fireChatMessage(protection, "You deposit your items into the STASH unit.");
+		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
+	}
+
+	@Test
+	public void stashWithdrawMessageBeforeContainerAndConfigToggle()
+	{
+		DropList list = manager.createList("Gear");
+		manager.updateItems(list.getId(), List.of(), List.of(DRAGON_DAGGER));
+		ClueProtectionService protection = injector.getInstance(ClueProtectionService.class);
+
+		when(client.getTickCount()).thenReturn(10);
+		fireInventoryChanged(protection, COPPER_ORE);
+
+		// Chat message before container update on the same tick
+		when(client.getTickCount()).thenReturn(11);
+		fireChatMessage(protection, "You withdraw your items from the STASH unit.");
+		fireInventoryChanged(protection, COPPER_ORE, DRAGON_DAGGER);
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER));
+
+		// Toggling the setting off immediately restores left-click drop
+		when(pluginConfig.protectStashItems()).thenReturn(false);
+		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
+		when(pluginConfig.protectStashItems()).thenReturn(true);
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER));
+
+		// World hopping keeps protection, logging out clears it
+		GameStateChanged hopping = new GameStateChanged();
+		hopping.setGameState(GameState.HOPPING);
+		protection.onGameStateChanged(hopping);
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER));
+
+		GameStateChanged logout = new GameStateChanged();
+		logout.setGameState(GameState.LOGIN_SCREEN);
+		protection.onGameStateChanged(logout);
+		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
+	}
+
+	@Test
+	public void readingDifferentClueClearsStashProtection()
+	{
+		DropList list = manager.createList("Gear");
+		manager.updateItems(list.getId(), List.of(), List.of(DRAGON_DAGGER));
+		ClueProtectionService protection = injector.getInstance(ClueProtectionService.class);
+
+		when(client.getTickCount()).thenReturn(10);
+		fireInventoryChanged(protection, COPPER_ORE);
+		when(client.getTickCount()).thenReturn(11);
+		fireInventoryChanged(protection, COPPER_ORE, DRAGON_DAGGER);
+		fireChatMessage(protection, "You withdraw your items from the STASH unit.");
+		assertEquals("Use", leftClickOption(DRAGON_DAGGER));
+
+		// Reading a different clue clears STASH protection
+		openClueWidget(protection, "Dig near the tree in Lumbridge.");
+		assertEquals("Drop", leftClickOption(DRAGON_DAGGER));
+	}
+
+	@Test
+	public void emoteClueProtectionToggleProtectsRequiredItems()
+	{
+		DropList list = manager.createList("Gear");
+		manager.updateItems(list.getId(), List.of(), List.of(ItemID.IRON_CHAINBODY, COPPER_ORE));
+		ClueProtectionService protection = injector.getInstance(ClueProtectionService.class);
+
+		openClueWidget(protection,
+			"Dance at the crossroads north of Draynor.<br>Equip an iron chain body, a sapphire ring and a longbow.");
+
+		// Disabled by default
+		assertEquals("Drop", leftClickOption(ItemID.IRON_CHAINBODY));
+
+		// Enabling emote clue protection exempts required items but not unrelated items
+		when(pluginConfig.protectEmoteClueItems()).thenReturn(true);
+		assertEquals("Use", leftClickOption(ItemID.IRON_CHAINBODY));
+		assertNull(highlight(ItemID.IRON_CHAINBODY, 1));
+		assertEquals("Drop", leftClickOption(COPPER_ORE));
+
+		// Reading a non-emote clue clears emote clue protection
+		openClueWidget(protection, "Dig near the tree in Lumbridge.");
+		assertEquals("Drop", leftClickOption(ItemID.IRON_CHAINBODY));
+	}
+
+	private void fireInventoryChanged(ClueProtectionService protection, int... itemIds)
+	{
+		Item[] items = new Item[itemIds.length];
+		for (int i = 0; i < itemIds.length; i++)
+		{
+			items[i] = new Item(itemIds[i], 1);
+		}
+		ItemContainer container = mock(ItemContainer.class);
+		when(container.getItems()).thenReturn(items);
+		protection.onItemContainerChanged(new ItemContainerChanged(InventoryID.INV, container));
+	}
+
+	private void fireChatMessage(ClueProtectionService protection, String message)
+	{
+		ChatMessage event = new ChatMessage(null, ChatMessageType.GAMEMESSAGE, "", message, null, 0);
+		protection.onChatMessage(event);
+	}
+
+	private void openClueWidget(ClueProtectionService protection, String text)
+	{
+		Widget widget = mock(Widget.class);
+		when(widget.getText()).thenReturn(text);
+		when(client.getWidget(InterfaceID.TrailCluetext.TEXT)).thenReturn(widget);
+
+		WidgetLoaded loaded = new WidgetLoaded();
+		loaded.setGroupId(InterfaceID.TRAIL_CLUETEXT);
+		protection.onWidgetLoaded(loaded);
+		clientThread.runFrame();
 	}
 
 	/** Hovers an inventory item and returns what left-clicking it would do. */

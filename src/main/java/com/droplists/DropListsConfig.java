@@ -89,6 +89,28 @@ public interface DropListsConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "protectStashItems",
+		name = "Protect STASH items",
+		description = "Temporarily disable left-click drop for items withdrawn from a STASH unit until deposited or the clue step changes",
+		position = 7
+	)
+	default boolean protectStashItems()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "protectEmoteClueItems",
+		name = "Protect emote clue items",
+		description = "Temporarily disable left-click drop for items required by the emote clue you last read until you read a different clue",
+		position = 8
+	)
+	default boolean protectEmoteClueItems()
+	{
+		return false;
+	}
+
+	@ConfigItem(
 		keyName = PAUSED_KEY,
 		name = "",
 		description = "",

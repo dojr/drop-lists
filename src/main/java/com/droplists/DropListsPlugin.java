@@ -73,6 +73,9 @@ public class DropListsPlugin extends Plugin
 	private MenuEntrySwapService menuEntrySwapService;
 
 	@Inject
+	private ClueProtectionService clueProtectionService;
+
+	@Inject
 	private OverlayManager overlayManager;
 
 	@Inject
@@ -106,6 +109,8 @@ public class DropListsPlugin extends Plugin
 	protected void startUp()
 	{
 		eventBus.register(menuEntrySwapService);
+		eventBus.register(clueProtectionService);
+		clientThread.invoke(clueProtectionService::seedInventory);
 		dropListManager.load();
 
 		panel = injector.getInstance(DropListsPanel.class);
@@ -135,6 +140,8 @@ public class DropListsPlugin extends Plugin
 		navButton = null;
 		panel = null;
 		dropListManager.shutdown();
+		eventBus.unregister(clueProtectionService);
+		clientThread.invoke(clueProtectionService::reset);
 		eventBus.unregister(menuEntrySwapService);
 		log.debug("Drop Lists stopped");
 	}
