@@ -1,13 +1,12 @@
 package com.droplists;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Set;
 import javax.inject.Inject;
 import javax.inject.Singleton;
-import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
+import net.runelite.api.ItemComposition;
 import net.runelite.api.KeyCode;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuAction;
@@ -17,6 +16,7 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetUtil;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.util.Text;
 
 @Slf4j
@@ -28,58 +28,58 @@ class MenuEntrySwapService
 	@Inject
 	private Client client;
 
+	@Inject
+	private ItemManager itemManager;
+
 	// Written on the Swing EDT (via applyActiveItems/clearAll) and read on the
-	// client thread every frame in onPostMenuSort and DropListsOverlay. Swapped
-	// atomically as immutable snapshots so reads never need to lock or box.
-	@Getter
-	private volatile Set<Integer> activeItemIds = Collections.emptySet();
-	private volatile int[] activeItemIdsArray = EMPTY_IDS;
+	// client thread every frame in onPostMenuSort and DropListsOverlay. Sorted and
+	// never changed after being assigned, so reads never need to lock or box.
+	private volatile int[] activeItemIds = EMPTY_IDS;
+	// The un-noted ids of the items whose noted form is active
+	private volatile int[] activeNotedItemIds = EMPTY_IDS;
 
-	void applyActiveItems(Set<Integer> itemIds)
+	/** Both sets hold un-noted ids, the second those whose noted form is dropped too. */
+	void applyActiveItems(Set<Integer> itemIds, Set<Integer> notedItemIds)
 	{
-		if (itemIds.equals(activeItemIds))
-		{
-			return;
-		}
-
 		// Match exact items only. ItemVariationMapping would also group potion doses,
 		// charges and poisoned weapons, putting Drop on items that were never listed.
-		if (itemIds.isEmpty())
-		{
-			activeItemIds = Collections.emptySet();
-			activeItemIdsArray = EMPTY_IDS;
-			log.debug("Active drop-swap items cleared");
-			return;
-		}
+		activeItemIds = toSortedArray(itemIds);
+		activeNotedItemIds = toSortedArray(notedItemIds);
+		log.debug("Active drop-swap items: {}, also noted: {}", itemIds, notedItemIds);
+	}
 
-		int[] sorted = new int[itemIds.size()];
-		int idx = 0;
-		for (Integer id : itemIds)
-		{
-			sorted[idx++] = id;
-		}
-		Arrays.sort(sorted);
-
-		activeItemIds = Collections.unmodifiableSet(itemIds);
-		activeItemIdsArray = sorted;
-		log.debug("Active drop-swap items: {}", activeItemIds);
+	private static int[] toSortedArray(Set<Integer> itemIds)
+	{
+		return itemIds.stream().mapToInt(Integer::intValue).sorted().toArray();
 	}
 
 	void clearAll()
 	{
-		activeItemIds = Collections.emptySet();
-		activeItemIdsArray = EMPTY_IDS;
+		activeItemIds = EMPTY_IDS;
+		activeNotedItemIds = EMPTY_IDS;
 	}
 
 	boolean hasActiveItems()
 	{
-		return activeItemIdsArray.length > 0;
+		return activeItemIds.length > 0;
 	}
 
+	/** Whether a left-click should drop this item, which can be noted. Must be called on the client thread. */
 	boolean isActive(int itemId)
 	{
-		int[] active = this.activeItemIdsArray;
-		return active.length > 0 && Arrays.binarySearch(active, itemId) >= 0;
+		if (Arrays.binarySearch(activeItemIds, itemId) >= 0)
+		{
+			return true;
+		}
+
+		int[] activeNoted = this.activeNotedItemIds;
+		if (activeNoted.length == 0)
+		{
+			return false;
+		}
+		ItemComposition composition = itemManager.getItemComposition(itemId);
+		return ItemLookup.isNoted(composition)
+			&& Arrays.binarySearch(activeNoted, composition.getLinkedNoteId()) >= 0;
 	}
 
 	// Runs after default-priority swappers (including RuneLite's Menu Entry Swapper)
@@ -87,8 +87,7 @@ class MenuEntrySwapService
 	@Subscribe(priority = -10)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
-		final int[] active = this.activeItemIdsArray;
-		if (active.length == 0 || client.isMenuOpen() || client.isWidgetSelected()
+		if (!hasActiveItems() || client.isMenuOpen() || client.isWidgetSelected()
 			|| client.isKeyPressed(KeyCode.KC_SHIFT))
 		{
 			return;
@@ -132,7 +131,7 @@ class MenuEntrySwapService
 			}
 
 			int itemId = widget.getItemId();
-			if (itemId <= 0 || Arrays.binarySearch(active, itemId) < 0)
+			if (itemId <= 0 || !isActive(itemId))
 			{
 				continue;
 			}

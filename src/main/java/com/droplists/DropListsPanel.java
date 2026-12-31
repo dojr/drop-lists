@@ -276,6 +276,18 @@ class DropListsPanel extends PluginPanel
 	void updateItems(String listId, List<Integer> removed, List<Integer> added)
 	{
 		dropListManager.updateItems(listId, removed, added);
+		showUpdatedItems(listId, removed, added);
+	}
+
+	/** Sets whether the noted forms of these un-noted items are dropped too, adding them to the list if needed. */
+	void setNoted(String listId, List<Integer> itemIds, boolean noted)
+	{
+		dropListManager.setNoted(listId, itemIds, noted);
+		showUpdatedItems(listId, List.of(), itemIds);
+	}
+
+	private void showUpdatedItems(String listId, List<Integer> removed, List<Integer> added)
+	{
 		if (editor == null)
 		{
 			listsView.refresh();
@@ -333,10 +345,10 @@ class DropListsPanel extends PluginPanel
 		return field;
 	}
 
-	/** A label for text that can be long: it is cut off instead of widening the panel. */
+	/** A label for text that can be long: it is wrapped or cut off instead of widening the panel. */
 	static JLabel createNameLabel(String name)
 	{
-		JLabel label = new JLabel();
+		JLabel label = new NameLabel();
 		// Names are user input, show them as typed
 		label.putClientProperty("html.disable", Boolean.TRUE);
 		label.setText(name);

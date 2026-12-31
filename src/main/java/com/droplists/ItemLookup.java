@@ -577,12 +577,17 @@ class ItemLookup
 				ItemComposition composition = itemManager.getItemComposition(itemId);
 				String name = composition.getMembersName();
 				items.add(new ListedItem(itemId, name == null || name.equals("null") ? "Unknown item " + itemId : name,
-					getItemValue(composition)));
+					getItemValue(composition), !isNoted(composition) && composition.getLinkedNoteId() != -1));
 			}
 
 			SwingUtilities.invokeLater(() -> callback.accept(items));
 			return true;
 		});
+	}
+
+	static boolean isNoted(ItemComposition composition)
+	{
+		return composition.getNote() != -1;
 	}
 
 	/** Must be called on the client thread. */

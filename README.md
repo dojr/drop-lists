@@ -17,6 +17,7 @@ RuneLite plugin for managing toggleable item lists that swap inventory left-clic
 3. Add items by searching for them, or by right-clicking inventory items and choosing **Add to drop list** while the list is open. Only the exact item is matched, so add each potion dose or charge you want to drop.
    - Paste several names separated by commas to add them all at once.
    - Use `*` to add every version of an item, such as `Prayer potion*`.
+   - Tick **Noted?** next to an item to drop its noted form too. It is already ticked for items you add by right-clicking a noted one.
 
    <img width="225" alt="Searching for prayer potion* finds all four doses" src="docs/images/search.png" />
 

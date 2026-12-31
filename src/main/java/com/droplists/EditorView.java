@@ -29,6 +29,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import javax.swing.border.LineBorder;
@@ -523,11 +524,20 @@ class EditorView extends JPanel
 
 		boolean valuable = itemLookup.isValuable(value);
 		boolean blocked = !listed && valuable;
-		if (valuable)
+		JCheckBox notedBox = listed ? buildNotedBox(listedItems, valuable) : null;
+		if (notedBox != null)
+		{
+			east.add(notedBox, BorderLayout.CENTER);
+		}
+		else if (valuable)
 		{
 			JLabel valueLabel = DropListsPanel.createSmallLabel(QuantityFormatter.quantityToStackSize(value) + " gp");
 			valueLabel.setForeground(ColorScheme.PROGRESS_ERROR_COLOR);
 			east.add(valueLabel, BorderLayout.CENTER);
+		}
+		if (valuable)
+		{
+			// The tooltip has the value, as there is no room for it next to the noted box
 			row.setBorder(WARNING_BORDER);
 		}
 		String tooltip = buildRowTooltip(name, listed, valuable, value);
@@ -601,6 +611,45 @@ class EditorView extends JPanel
 			});
 		}
 		return row;
+	}
+
+	/**
+	 * Sets whether the noted form is dropped too. Null if there is none, or if it is too valuable to
+	 * turn on, just like it could not be added.
+	 */
+	private JCheckBox buildNotedBox(List<ListedItem> items, boolean valuable)
+	{
+		List<Integer> noteableIds = new ArrayList<>(items.size());
+		for (ListedItem item : items)
+		{
+			if (item.isNoteable())
+			{
+				noteableIds.add(item.getId());
+			}
+		}
+		if (noteableIds.isEmpty())
+		{
+			return null;
+		}
+
+		Set<Integer> notedIds = dropListManager.findList(listId).map(DropList::getNotedItemIds).orElse(Set.of());
+		boolean noted = noteableIds.stream().anyMatch(notedIds::contains);
+		if (valuable && !noted)
+		{
+			return null;
+		}
+
+		JCheckBox box = DropListsPanel.createCheckBox(noted, "Also drop noted items",
+			selected -> panel.setNoted(listId, noteableIds, selected));
+		box.setText("Noted?");
+		box.setHorizontalTextPosition(SwingConstants.LEFT);
+		box.setFont(FontManager.getRunescapeSmallFont());
+		box.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		box.setBorder(EMPTY_BORDER);
+		box.setIconTextGap(4);
+		// Keep the cursor in the search box
+		box.setFocusable(false);
+		return box;
 	}
 
 	private String buildRowTooltip(String name, boolean listed, boolean valuable, long value)
