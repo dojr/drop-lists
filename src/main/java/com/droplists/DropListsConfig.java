@@ -90,8 +90,8 @@ public interface DropListsConfig extends Config
 
 	@ConfigItem(
 		keyName = "protectStashItems",
-		name = "Protect STASH items",
-		description = "Temporarily disable left-click drop for items withdrawn from a STASH unit until deposited or the clue step changes",
+		name = "Wear STASH items",
+		description = "Override inventory left-click to Wear/Wield/Equip for items withdrawn from a STASH unit until deposited or the clue step changes",
 		position = 7
 	)
 	default boolean protectStashItems()
@@ -101,8 +101,8 @@ public interface DropListsConfig extends Config
 
 	@ConfigItem(
 		keyName = "protectEmoteClueItems",
-		name = "Protect emote clue items",
-		description = "Temporarily disable left-click drop for items required by the emote clue you last read until you read a different clue",
+		name = "Wear emote clue items",
+		description = "Override inventory left-click to Wear/Wield/Equip for items required by the emote clue you last read until you read a different clue",
 		position = 8
 	)
 	default boolean protectEmoteClueItems()

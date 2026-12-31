@@ -86,11 +86,13 @@ class MenuEntrySwapService
 	}
 
 	// Runs after default-priority swappers (including RuneLite's Menu Entry Swapper)
-	// so active drop lists take priority for left-click Drop without changing other plugins.
+	// so active drop lists (and STASH/clue wear overrides) take priority without changing other plugins.
 	@Subscribe(priority = -10)
 	public void onPostMenuSort(PostMenuSort postMenuSort)
 	{
-		if (!hasActiveItems() || client.isMenuOpen() || client.isWidgetSelected()
+		boolean hasActive = hasActiveItems();
+		boolean hasProtected = clueProtectionService.hasProtectedItems();
+		if ((!hasActive && !hasProtected) || client.isMenuOpen() || client.isWidgetSelected()
 			|| client.isKeyPressed(KeyCode.KC_SHIFT))
 		{
 			return;
@@ -122,7 +124,10 @@ class MenuEntrySwapService
 			{
 				option = Text.removeTags(option);
 			}
-			if (!"Drop".equalsIgnoreCase(option))
+
+			boolean equipOption = isEquipOption(option);
+			boolean dropOption = !equipOption && "Drop".equalsIgnoreCase(option);
+			if (!equipOption && !dropOption)
 			{
 				continue;
 			}
@@ -134,13 +139,25 @@ class MenuEntrySwapService
 			}
 
 			int itemId = widget.getItemId();
-			if (itemId <= 0 || !isActive(itemId))
+			if (itemId <= 0)
 			{
 				continue;
 			}
 
-			// Drop is op4/op5 which are CC_OP_LOW_PRIORITY, making them right-click only,
-			// or may have been deprioritized by another swapper. Promote so it becomes left-click.
+			if (equipOption)
+			{
+				if (!hasProtected || !clueProtectionService.isProtected(itemId))
+				{
+					continue;
+				}
+			}
+			else if (!hasActive || !isActive(itemId))
+			{
+				continue;
+			}
+
+			// Promote the target option (Wear/Wield/Equip for protected clue items, Drop for active
+			// drop lists) so it becomes left-click even if deprioritized by another swapper.
 			boolean modified = false;
 			if (type == MenuAction.CC_OP_LOW_PRIORITY)
 			{
@@ -172,5 +189,12 @@ class MenuEntrySwapService
 			}
 			return;
 		}
+	}
+
+	private static boolean isEquipOption(String option)
+	{
+		return "Wear".equalsIgnoreCase(option)
+			|| "Wield".equalsIgnoreCase(option)
+			|| "Equip".equalsIgnoreCase(option);
 	}
 }

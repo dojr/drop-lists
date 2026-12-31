@@ -1761,6 +1761,27 @@ public class DropListsTest
 	}
 
 	@Test
+	public void stashWithdrawOverridesLeftClickToWearEvenOverOtherSwaps()
+	{
+		// Works even with no active drop lists (e.g. overriding Menu Entry Swapper's Rub/Drop)
+		ClueProtectionService protection = injector.getInstance(ClueProtectionService.class);
+
+		when(client.getTickCount()).thenReturn(10);
+		fireInventoryChanged(protection, COPPER_ORE);
+		when(client.getTickCount()).thenReturn(11);
+		fireInventoryChanged(protection, COPPER_ORE, DRAGON_DAGGER, ItemID.IRON_CHAINBODY);
+		fireChatMessage(protection, "You withdraw your items from the STASH unit.");
+
+		assertEquals("Wield", leftClickOption(DRAGON_DAGGER, "Examine", "Drop", "Wield", "Rub"));
+		assertEquals("Wear", leftClickOption(ItemID.IRON_CHAINBODY, "Examine", "Drop", "Wear", "Use"));
+
+		// Depositing restores the original left-click option
+		fireChatMessage(protection, "You deposit your items into the STASH unit.");
+		assertEquals("Rub", leftClickOption(DRAGON_DAGGER, "Examine", "Drop", "Wield", "Rub"));
+		assertEquals("Use", leftClickOption(ItemID.IRON_CHAINBODY, "Examine", "Drop", "Wear", "Use"));
+	}
+
+	@Test
 	public void emoteClueProtectionToggleProtectsRequiredItems()
 	{
 		DropList list = manager.createList("Gear");
@@ -1771,17 +1792,17 @@ public class DropListsTest
 			"Dance at the crossroads north of Draynor.<br>Equip an iron chain body, a sapphire ring and a longbow.");
 
 		// Disabled by default
-		assertEquals("Drop", leftClickOption(ItemID.IRON_CHAINBODY));
+		assertEquals("Drop", leftClickOption(ItemID.IRON_CHAINBODY, "Examine", "Drop", "Wear", "Use"));
 
-		// Enabling emote clue protection exempts required items but not unrelated items
+		// Enabling emote clue protection overrides left-click to Wear for required items
 		when(pluginConfig.protectEmoteClueItems()).thenReturn(true);
-		assertEquals("Use", leftClickOption(ItemID.IRON_CHAINBODY));
+		assertEquals("Wear", leftClickOption(ItemID.IRON_CHAINBODY, "Examine", "Drop", "Wear", "Use"));
 		assertNull(highlight(ItemID.IRON_CHAINBODY, 1));
 		assertEquals("Drop", leftClickOption(COPPER_ORE));
 
-		// Reading a non-emote clue clears emote clue protection
+		// Reading a non-emote clue restores left-click Drop
 		openClueWidget(protection, "Dig near the tree in Lumbridge.");
-		assertEquals("Drop", leftClickOption(ItemID.IRON_CHAINBODY));
+		assertEquals("Drop", leftClickOption(ItemID.IRON_CHAINBODY, "Examine", "Drop", "Wear", "Use"));
 	}
 
 	private void fireInventoryChanged(ClueProtectionService protection, int... itemIds)
@@ -1817,18 +1838,24 @@ public class DropListsTest
 	/** Hovers an inventory item and returns what left-clicking it would do. */
 	private String leftClickOption(int itemId)
 	{
+		return leftClickOption(itemId, "Examine", "Drop", "Use");
+	}
+
+	private String leftClickOption(int itemId, String... options)
+	{
 		Widget widget = mock(Widget.class);
 		when(widget.getId()).thenReturn(InterfaceID.Inventory.ITEMS);
 		when(widget.getItemId()).thenReturn(itemId);
 
-		String[] options = {"Examine", "Drop", "Use"};
-		MenuAction[] types = {MenuAction.CC_OP_LOW_PRIORITY, MenuAction.CC_OP_LOW_PRIORITY, MenuAction.WIDGET_TARGET};
 		MenuEntry[] entries = new MenuEntry[options.length];
 		for (int i = 0; i < options.length; i++)
 		{
 			entries[i] = mock(MenuEntry.class);
 			when(entries[i].getOption()).thenReturn(options[i]);
-			when(entries[i].getType()).thenReturn(types[i]);
+			MenuAction type = "Use".equals(options[i]) ? MenuAction.WIDGET_TARGET
+				: ("Examine".equals(options[i]) || "Drop".equals(options[i])) ? MenuAction.CC_OP_LOW_PRIORITY
+				: MenuAction.CC_OP;
+			when(entries[i].getType()).thenReturn(type);
 			when(entries[i].getWidget()).thenReturn(widget);
 		}
 

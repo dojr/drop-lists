@@ -42,8 +42,8 @@ Hold Shift and right-click an inventory item to add it to or remove it from any 
 - **Value warning** blocks adding items worth at least this much (marked red in search with a tooltip explaining why) and marks already-listed items in red, and with **Valuable color** in the inventory, where the whole stack counts. Set to 0 to turn off.
 - **Hold Shift for list menu** can be turned off to always show the **Drop lists** menu on inventory items.
 - **Toggle all lists** is a hotkey for turning all lists off and back on.
-- **Protect STASH items** temporarily disables left-click drop (and its inventory outline) for items withdrawn from a STASH unit until you deposit them back or read a different clue step.
-- **Protect emote clue items** temporarily disables left-click drop for items required by the emote clue you last read (useful when pulling clue gear from a bank) until you read a different clue or deposit into a STASH unit.
+- **Wear STASH items** overrides inventory left-click to **Wear**/**Wield**/**Equip** (and hides the drop outline) for items withdrawn from a STASH unit until you deposit them back or read a different clue step.
+- **Wear emote clue items** overrides inventory left-click to **Wear**/**Wield**/**Equip** for items required by the emote clue you last read (useful when pulling clue gear from a bank) until you read a different clue or deposit into a STASH unit.
 
 ## Updating the item list
 

@@ -80,7 +80,14 @@ class ClueProtectionService
 		lastClueText = null;
 	}
 
-	/** Whether this item should skip left-click drop right now. Must be called on the client thread. */
+	/** Whether any STASH or emote clue protection is currently active. Must be called on the client thread. */
+	boolean hasProtectedItems()
+	{
+		return (config.protectStashItems() && !stashProtectedItemIds.isEmpty())
+			|| (config.protectEmoteClueItems() && activeEmoteClue != null);
+	}
+
+	/** Whether this item should override left-click to Wear/Wield/Equip right now. Must be called on the client thread. */
 	boolean isProtected(int itemId)
 	{
 		if (config.protectStashItems() && stashProtectedItemIds.contains(itemId))
